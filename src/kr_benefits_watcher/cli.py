@@ -1,0 +1,214 @@
+"""Command-line interface: ``kr-benefits {list,export-ics,check}``."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from datetime import date
+from importlib.resources import files
+from pathlib import Path
+from typing import Sequence
+
+from .ics import DEFAULT_CALENDAR_NAME, count_events, write_calendar
+from .models import Benefit, BenefitDataError, load_benefits, parse_benefits
+from .tracker import days_left, filter_benefits, is_expired, render_markdown
+
+DEFAULT_DATA_FILE = "kr_benefits_2026_12.json"
+PROGRAM = "kr-benefits"
+
+
+def _iso_date(value: str) -> date:
+    try:
+        return date.fromisoformat(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(
+            f"날짜는 YYYY-MM-DD 형식이어야 합니다: {value!r}"
+        ) from exc
+
+
+def _non_negative_int(value: str) -> int:
+    try:
+        number = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"정수가 아닙니다: {value!r}") from exc
+    if number < 0:
+        raise argparse.ArgumentTypeError("0 이상의 정수를 입력하세요")
+    return number
+
+
+def bundled_benefits() -> list[Benefit]:
+    """Load the example dataset shipped inside the package."""
+    resource = files("kr_benefits_watcher").joinpath("data", DEFAULT_DATA_FILE)
+    text = resource.read_text(encoding="utf-8")
+    return parse_benefits(json.loads(text), source=f"package:{DEFAULT_DATA_FILE}")
+
+
+def _load(input_path: str | None) -> list[Benefit]:
+    if input_path:
+        return load_benefits(input_path)
+    return bundled_benefits()
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog=PROGRAM,
+        description=(
+            "한국 정부 지원금·혜택의 마감일을 D-Day로 보여 주고, "
+            "캘린더(.ics)로 한꺼번에 등록해 주는 도구입니다."
+        ),
+        epilog="예: kr-benefits list --within-days 14 / kr-benefits export-ics data.json -o deadlines.ics",
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"{PROGRAM} 0.1.0",
+        help="버전을 보여 줍니다",
+    )
+    subparsers = parser.add_subparsers(dest="command", required=True, metavar="명령")
+
+    list_parser = subparsers.add_parser(
+        "list", help="마감이 가까운 혜택을 Markdown 표로 보여 줍니다"
+    )
+    list_parser.add_argument(
+        "--input",
+        metavar="JSON",
+        help=f"데이터 파일 경로 (기본: 내장 예시 데이터 {DEFAULT_DATA_FILE})",
+    )
+    list_parser.add_argument(
+        "--within-days",
+        type=_non_negative_int,
+        metavar="N",
+        help="N일 이내에 마감하는 항목만 (예: 14)",
+    )
+    list_parser.add_argument(
+        "--category",
+        metavar="분야",
+        help="분야로 거르기 (쉼표로 여러 개, 예: 문화,복지)",
+    )
+    list_parser.add_argument(
+        "--today",
+        type=_iso_date,
+        metavar="YYYY-MM-DD",
+        help="D-Day 계산 기준일 (기본: 오늘)",
+    )
+
+    export_parser = subparsers.add_parser(
+        "export-ics", help="마감일을 .ics 캘린더 파일로 내보냅니다"
+    )
+    export_parser.add_argument("input", metavar="JSON", help="데이터 파일 경로")
+    export_parser.add_argument(
+        "-o",
+        "--output",
+        metavar="FILE",
+        default="deadlines.ics",
+        help="저장할 .ics 파일 (기본: deadlines.ics)",
+    )
+    export_parser.add_argument(
+        "--calendar-name",
+        default=DEFAULT_CALENDAR_NAME,
+        help="캘린더 이름 (기본: %(default)s)",
+    )
+    export_parser.add_argument(
+        "--today",
+        type=_iso_date,
+        metavar="YYYY-MM-DD",
+        help="D-Day 계산 기준일 (기본: 오늘)",
+    )
+
+    check_parser = subparsers.add_parser(
+        "check", help="데이터 파일이 올바른지 검사하고 요약을 보여 줍니다"
+    )
+    check_parser.add_argument("input", metavar="JSON", help="데이터 파일 경로")
+    check_parser.add_argument(
+        "--today",
+        type=_iso_date,
+        metavar="YYYY-MM-DD",
+        help="만료 판정 기준일 (기본: 오늘)",
+    )
+
+    return parser
+
+
+def _cmd_list(args: argparse.Namespace) -> int:
+    benefits = _load(args.input)
+    today = args.today or date.today()
+    selected = filter_benefits(
+        benefits,
+        within_days=args.within_days,
+        category=args.category,
+        today=today,
+    )
+    print(render_markdown(selected, today=today, within_days=args.within_days))
+    return 0
+
+
+def _cmd_export_ics(args: argparse.Namespace) -> int:
+    benefits = _load(args.input)
+    today = args.today or date.today()
+    target = write_calendar(
+        args.output, benefits, calendar_name=args.calendar_name, today=today
+    )
+    events = count_events(benefits, today=today)
+    print(f"{events}개 마감일을 {target}에 저장했습니다.")
+    print("구글 캘린더 → 설정 → 가져오기, 또는 파일을 열어 캘린더에 추가하세요.")
+    return 0
+
+
+def _cmd_check(args: argparse.Namespace) -> int:
+    benefits = _load(args.input)
+    today = args.today or date.today()
+
+    ongoing = [benefit for benefit in benefits if benefit.deadline is None]
+    expired = [benefit for benefit in benefits if is_expired(benefit, today)]
+    upcoming = [
+        benefit
+        for benefit in benefits
+        if benefit.deadline is not None and not is_expired(benefit, today)
+    ]
+    soon = [
+        benefit
+        for benefit in upcoming
+        if (left := days_left(benefit, today)) is not None and left <= 30
+    ]
+
+    print(f"OK  {args.input}")
+    print(
+        f"  전체 {len(benefits)}건 · 다가오는 마감 {len(upcoming)}건"
+        f" (30일 이내 {len(soon)}건) · 상시 {len(ongoing)}건"
+    )
+    if expired:
+        print(
+            f"  마감 지남 {len(expired)}건: "
+            + ", ".join(benefit.id for benefit in expired)
+        )
+    categories = sorted({benefit.category for benefit in benefits})
+    print("  분야: " + ", ".join(categories))
+    for benefit in soon:
+        left = days_left(benefit, today)
+        print(f"  - D-{left} {benefit.title} ({benefit.deadline.isoformat()})")
+    return 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "list":
+            return _cmd_list(args)
+        if args.command == "export-ics":
+            return _cmd_export_ics(args)
+        if args.command == "check":
+            return _cmd_check(args)
+    except BenefitDataError as exc:
+        print(f"오류: {exc}", file=sys.stderr)
+        return 1
+    except OSError as exc:
+        print(f"오류: {exc}", file=sys.stderr)
+        return 1
+    parser.error(f"알 수 없는 명령: {args.command}")
+    return 2
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())
