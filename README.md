@@ -1,7 +1,5 @@
 # kr-benefits-watcher
 
-[![CI](https://github.com/bhccy/kr-benefits-watcher/actions/workflows/ci.yml/badge.svg)](https://github.com/bhccy/kr-benefits-watcher/actions/workflows/ci.yml)
-
 한국 정부·공공기관의 지원금과 혜택 마감일을 **D-Day**로 보여 주고, 구글·애플 캘린더에
 한꺼번에 등록할 수 있는 **`.ics` 파일**로 내보내는 작은 명령줄 도구입니다.
 표준 라이브러리만 사용하며, Python 3.10 이상에서 동작합니다.
@@ -169,7 +167,10 @@ python -m pytest          # 61개 테스트
 - `src/kr_benefits_watcher/tracker.py` — D-Day 계산, 필터, Markdown 요약
 - `src/kr_benefits_watcher/ics.py` — RFC 5545 `.ics` 생성(줄바꿈·이스케이프 처리 포함)
 - `src/kr_benefits_watcher/cli.py` — `list` / `export-ics` / `check`
-- `.github/workflows/ci.yml` — Python 3.10·3.11·3.12에서 `pytest` 자동 실행
+
+테스트는 의존성 없이 로컬에서 돌아갑니다(`pytest`만 필요). CI는 아직 포함되어
+있지 않으니, 필요하면 `.github/workflows/ci.yml`에 Python 3.10·3.11·3.12
+매트릭스로 `python -m pytest`를 실행하는 워크플로를 추가하면 됩니다.
 
 ## 라이선스
 
