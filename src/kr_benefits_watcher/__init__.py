@@ -7,6 +7,7 @@ from .tracker import (
     filter_benefits,
     group_by_category,
     is_expired,
+    render_json,
     render_markdown,
 )
 
@@ -20,7 +21,8 @@ __all__ = [
     "filter_benefits",
     "group_by_category",
     "is_expired",
+    "render_json",
     "render_markdown",
 ]
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

@@ -1,7 +1,8 @@
-"""D-Day arithmetic, filtering and Markdown summaries."""
+"""D-Day arithmetic, filtering and Markdown/JSON summaries."""
 
 from __future__ import annotations
 
+import json
 from datetime import date
 from typing import Iterable, Sequence
 
@@ -190,3 +191,39 @@ def render_markdown(
     )
     lines.append("")
     return "\n".join(lines)
+
+
+def render_json(
+    benefits: Sequence[Benefit],
+    *,
+    today: date | None = None,
+    within_days: int | None = None,
+    title: str = DEFAULT_TITLE,
+) -> str:
+    """Render the same selection as ``render_markdown`` as JSON for scripts.
+
+    Every entry keeps the dataset's own fields (so the output can be fed back
+    in with ``--input``) and adds the computed ``effective_deadline``,
+    ``days_left`` and ``d_day`` a caller would otherwise have to work out.
+    """
+    current = date.today() if today is None else today
+    ordered = sorted(benefits, key=lambda benefit: _sort_key(benefit, current))
+
+    entries: list[dict[str, object]] = []
+    for benefit in ordered:
+        left = days_left(benefit, current)
+        deadline = effective_deadline(benefit, current)
+        entry: dict[str, object] = dict(benefit.to_dict())
+        entry["effective_deadline"] = deadline.isoformat() if deadline is not None else None
+        entry["days_left"] = left
+        entry["d_day"] = format_d_day(left)
+        entries.append(entry)
+
+    payload = {
+        "title": title,
+        "generated_at": current.isoformat(),
+        "within_days": within_days,
+        "count": len(entries),
+        "benefits": entries,
+    }
+    return json.dumps(payload, ensure_ascii=False, indent=2) + "\n"

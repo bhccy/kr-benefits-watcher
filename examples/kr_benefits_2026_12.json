@@ -1,7 +1,7 @@
 {
   "dataset": "kr_benefits_2026_12",
-  "updated_at": "2026-12-06",
-  "notice": "예시 데이터입니다. 신청 자격과 기한은 바뀔 수 있으므로 신청 전 각 기관 공식 안내를 확인하세요.",
+  "updated_at": "2026-12-08",
+  "notice": "예시 데이터입니다. 신청 자격과 기한은 바뀔 수 있으므로 신청 전 각 기관 공식 안내를 확인하세요. 각 항목의 official_url은 소관 기관의 공식 안내·신청 페이지입니다.",
   "benefits": [
     {
       "id": "youth-culture-pass-signup",
@@ -72,6 +72,36 @@
       "eligibility": "사업 참여 지자체에 주민등록이 있는 만 19세 이상, 월 15회 이상 이용 시 적립",
       "official_url": "https://korea-pass.kr",
       "source_org": "한국교통안전공단"
+    },
+    {
+      "id": "national-learning-card",
+      "title": "국민내일배움카드 훈련비 지원",
+      "category": "고용",
+      "deadline": null,
+      "repeat_yearly": false,
+      "eligibility": "국민 누구나 상시 신청(공무원·사립학교 교직원, 만 75세 이상, 연 매출 4억원 이상 자영업자, 월 임금 300만원 이상 대규모기업 45세 미만 근로자 등 제외), 발급일부터 5년간 300만원(최대 500만원)",
+      "official_url": "https://www.work24.go.kr/hr/h/a/1100/selectIssuGudn.do",
+      "source_org": "고용노동부"
+    },
+    {
+      "id": "fresh-start-fund",
+      "title": "소상공인·자영업자 새출발기금 채무조정",
+      "category": "금융",
+      "deadline": "2026-12-31",
+      "repeat_yearly": false,
+      "eligibility": "2020.4.~2025.6. 사업을 영위한(휴업·폐업 포함) 개인사업자·법인 소상공인 중 부실차주(3개월 이상 연체)·부실우려차주, 협약 금융회사 대출 최대 15억원",
+      "official_url": "https://www.newstartfund.or.kr",
+      "source_org": "한국자산관리공사"
+    },
+    {
+      "id": "kepco-efficient-appliance",
+      "title": "복지할인 고효율가전 구매비용 지원",
+      "category": "에너지",
+      "deadline": "2026-12-31",
+      "repeat_yearly": false,
+      "eligibility": "한전 전기요금 복지할인 대상자 본인·가구원, 고효율 가전 11종 구매가의 30%(가형)·15%(나형), 가구당 30만원 한도(예산 소진 시 조기 종료)",
+      "official_url": "https://en-ter.co.kr/support/main/main.do",
+      "source_org": "한국전력공사"
     }
   ]
 }

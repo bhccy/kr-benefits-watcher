@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import date
 from importlib.resources import files
 from pathlib import Path
 
@@ -24,7 +25,7 @@ def test_version_flag(capsys):
     with pytest.raises(SystemExit) as excinfo:
         main(["--version"])
     assert excinfo.value.code == 0
-    assert "0.1.0" in capsys.readouterr().out
+    assert "0.2.0" in capsys.readouterr().out
 
 
 def test_help_lists_every_command(capsys):
@@ -90,9 +91,9 @@ def test_export_ics_writes_calendar(tmp_path, capsys):
     assert target.exists()
     content = target.read_bytes().decode("utf-8")
     assert content.startswith("BEGIN:VCALENDAR")
-    assert content.count("BEGIN:VEVENT") == 5
+    assert content.count("BEGIN:VEVENT") == 7
     out = capsys.readouterr().out
-    assert "5개 마감일을" in out
+    assert "7개 마감일을" in out
 
 
 def test_export_ics_default_output_name(tmp_path, capsys, monkeypatch):
@@ -105,8 +106,8 @@ def test_check_accepts_valid_file(capsys):
     assert main(["check", str(EXAMPLE_DATA), "--today", TODAY]) == 0
     out = capsys.readouterr().out
     assert out.startswith("OK")
-    assert "전체 7건" in out
-    assert "상시 2건" in out
+    assert "전체 10건" in out
+    assert "상시 3건" in out
     assert "D-4" in out
 
 
@@ -152,7 +153,22 @@ def test_examples_file_matches_packaged_data():
 
 def test_example_dataset_is_fully_valid():
     benefits = load_benefits(EXAMPLE_DATA)
-    assert len(benefits) == 7
+    assert len(benefits) == 10
     ids = [benefit.id for benefit in benefits]
     assert len(ids) == len(set(ids))
     assert all(benefit.official_url for benefit in benefits)
+
+
+def test_dataset_includes_verified_december_2026_additions():
+    benefits = {benefit.id: benefit for benefit in load_benefits(EXAMPLE_DATA)}
+    for identifier in (
+        "national-learning-card",
+        "fresh-start-fund",
+        "kepco-efficient-appliance",
+    ):
+        assert identifier in benefits
+        assert benefits[identifier].official_url
+    assert benefits["national-learning-card"].deadline is None
+    assert benefits["national-learning-card"].source_org == "고용노동부"
+    assert benefits["fresh-start-fund"].deadline == date(2026, 12, 31)
+    assert benefits["kepco-efficient-appliance"].deadline == date(2026, 12, 31)

@@ -1,13 +1,15 @@
 # kr-benefits-watcher
 
 한국 정부·공공기관의 지원금과 혜택 마감일을 **D-Day**로 보여 주고, 구글·애플 캘린더에
-한꺼번에 등록할 수 있는 **`.ics` 파일**로 내보내는 작은 명령줄 도구입니다.
-표준 라이브러리만 사용하며, Python 3.10 이상에서 동작합니다.
+한꺼번에 등록할 수 있는 **`.ics` 파일**이나 스크립트에 물릴 **JSON·Markdown**으로
+내보내는 작은 명령줄 도구입니다. 표준 라이브러리만 사용하며, Python 3.10 이상에서
+동작합니다.
 
 A tiny command-line tool that tracks deadlines for Korean public benefits and
-subsidies as **D-Days**, filters what is due soon, and exports every deadline as
-an **RFC 5545 `.ics` calendar** you can import into Google Calendar, Apple
-Calendar or Outlook. It uses the Python standard library only (Python 3.10+).
+subsidies as **D-Days**, filters what is due soon, and exports the result as an
+**RFC 5545 `.ics` calendar** (for Google/Apple Calendar or Outlook) or as
+**JSON/Markdown** for scripts and notes. It uses the Python standard library
+only (Python 3.10+).
 
 ---
 
@@ -19,9 +21,10 @@ Calendar or Outlook. It uses the Python standard library only (Python 3.10+).
 
 이 도구는 혜택 목록을 JSON 한 파일로 관리하고,
 
-- 오늘 기준 **D-4 / D-25 / 상시**로 남은 날을 계산하고,
+- 오늘 기준 **D-4 / D-23 / 상시**로 남은 날을 계산하고,
 - **14일 이내**처럼 마감이 임박한 항목만 골라 내고,
-- 마감일을 **캘린더 일정**으로 만들어 휴대폰 알림까지 연결합니다.
+- 마감일을 **캘린더 일정**으로 만들어 휴대폰 알림까지 연결하고,
+- 같은 결과를 **JSON**으로 받아 알림 스크립트나 표에 그대로 넘깁니다.
 
 ## 설치
 
@@ -46,15 +49,16 @@ kr-benefits list
 ```
 # 한국 지원금·혜택 마감 요약
 
-기준일: 2026-12-06 · 범위: 전체
+기준일: 2026-12-08 · 범위: 전체
 
 | D-Day | 마감일 | 분야 | 혜택 | 대상 | 안내 |
 | --- | --- | --- | --- | --- | --- |
-| D-4 | 2026-12-10 | 문화 | 청년문화예술패스 추가발급 신청 | 2006~2007년생(19~20세) 중 미발급자, 선착순·지역별 예산 소진 시 마감 | [한국문화예술위원회](https://youthculturepass.or.kr) |
-| D-25 | 2026-12-31 | 건강 | 국가건강검진 수검 | 만 20세 이상 짝수년도 출생자, … | [국민건강보험공단](https://www.nhis.or.kr/nhis/healthin/wbhaca04500m01.do) |
+| D-2 | 2026-12-10 | 문화 | 청년문화예술패스 추가발급 신청 | 2006~2007년생(19~20세) 중 미발급자, 선착순·지역별 예산 소진 시 마감 | [한국문화예술위원회](https://youthculturepass.or.kr) |
+| D-23 | 2026-12-31 | 건강 | 국가건강검진 수검 | 만 20세 이상 짝수년도 출생자, … | [국민건강보험공단](https://www.nhis.or.kr/nhis/healthin/wbhaca04500m01.do) |
+| D-23 | 2026-12-31 | 고용 | 국민내일배움카드 훈련비 지원 | 국민 누구나 상시 신청, 발급일부터 5년간 300만원(최대 500만원) | [고용노동부](https://www.work24.go.kr/hr/h/a/1100/selectIssuGudn.do) |
 | 상시 | - | 교통 | K-패스 대중교통 환급 | 사업 참여 지자체에 주민등록이 있는 만 19세 이상, … | [한국교통안전공단](https://korea-pass.kr) |
 
-- 총 7건 · 30일 이내 마감 5건 · 상시 2건
+- 총 10건 · 30일 이내 마감 7건 · 상시 3건
 - 마감일과 자격은 기관 사정으로 바뀔 수 있으니 신청 전 공식 안내를 확인하세요.
 ```
 
@@ -68,6 +72,7 @@ kr-benefits list --within-days 30 --category 건강
 
 `--within-days`는 오늘부터 N일 안에 마감하는 항목만 남깁니다(오늘·N일째 포함).
 `--category`는 쉼표로 여러 분야를 넣을 수 있고, 대소문자를 구분하지 않습니다.
+같은 두 옵션은 `export-ics`에도 그대로 쓸 수 있습니다.
 
 ### 3. 캘린더로 내보내기
 
@@ -79,11 +84,67 @@ kr-benefits export-ics examples/kr_benefits_2026_12.json -o deadlines.ics
 - 매년 반복되는 혜택은 `RRULE:FREQ=YEARLY`가 붙어 다음 해 일정도 자동으로 생깁니다.
 - 마감일이 없는 **상시** 항목과 이미 지난 일회성 마감은 제외됩니다.
 
+`list`와 같은 필터로 **필요한 일정만** 담을 수 있습니다. 연말에 몰린 마감만
+휴대폰 캘린더에 넣고 싶다면 이렇게 합니다.
+
+```bash
+# 이번 달 안에 끝나는 마감만
+export-ics examples/kr_benefits_2026_12.json -o year-end.ics --within-days 30
+
+# 분야로 좁히고, 이름도 따로
+export-ics examples/kr_benefits_2026_12.json -o culture.ics --category 문화 --calendar-name "문화 혜택"
+
+# 이미 지난 마감까지 한꺼번에 (기록용)
+export-ics examples/kr_benefits_2026_12.json -o all.ics --include-expired
+```
+
 **구글 캘린더**: 캘린더 설정 → 가져오기 → `.ics` 파일 선택
 **애플 캘린더**: 파일을 열거나 `파일 > 가져오기`
 **아이폰**: 파일을 열고 "캘린더에 추가"
 
-### 4. 데이터 파일 검사
+### 4. JSON·Markdown으로 내보내기
+
+`list`는 화면에 보여 주는 대신 파일로 저장할 수 있고, `--format json`으로
+기계가 읽기 좋은 형태를 고를 수 있습니다.
+
+```bash
+kr-benefits list --format json -o deadlines.json
+kr-benefits list --format json --within-days 30 | jq '.benefits[] | "\(.d_day) \(.title)"'
+kr-benefits list -o 이번달.md --within-days 30
+```
+
+JSON은 데이터의 필드를 그대로 담으면서 계산 결과를 덧붙입니다.
+
+```json
+{
+  "title": "한국 지원금·혜택 마감 요약",
+  "generated_at": "2026-12-08",
+  "within_days": null,
+  "count": 10,
+  "benefits": [
+    {
+      "id": "youth-culture-pass-signup",
+      "title": "청년문화예술패스 추가발급 신청",
+      "category": "문화",
+      "deadline": "2026-12-10",
+      "repeat_yearly": false,
+      "eligibility": "2006~2007년생(19~20세) 중 미발급자, …",
+      "official_url": "https://youthculturepass.or.kr",
+      "source_org": "한국문화예술위원회",
+      "effective_deadline": "2026-12-10",
+      "days_left": 2,
+      "d_day": "D-2"
+    }
+  ]
+}
+```
+
+- `effective_deadline`은 매년 반복 혜택의 날짜를 올해로 넘긴 결과이고,
+  `days_left`·`d_day`는 `--today`(기본: 오늘) 기준입니다. 상시 항목은 셋 다 `null`/`상시`입니다.
+- 내보낸 JSON은 그대로 `--input`에 다시 넣을 수 있어, 받은 목록을 손봐서
+  다시 캘린더로 만드는 흐름이 됩니다.
+
+### 5. 데이터 파일 검사
 
 ```bash
 kr-benefits check examples/kr_benefits_2026_12.json
@@ -91,9 +152,9 @@ kr-benefits check examples/kr_benefits_2026_12.json
 
 ```
 OK  examples/kr_benefits_2026_12.json
-  전체 7건 · 다가오는 마감 5건 (30일 이내 5건) · 상시 2건
-  분야: 건강, 교통, 금융, 문화, 복지
-  - D-4 청년문화예술패스 추가발급 신청 (2026-12-10)
+  전체 10건 · 다가오는 마감 7건 (30일 이내 7건) · 상시 3건
+  분야: 건강, 고용, 교통, 금융, 문화, 복지, 에너지
+  - D-2 청년문화예술패스 추가발급 신청 (2026-12-10)
   ...
 ```
 
@@ -141,17 +202,21 @@ D-Day 계산 기준일을 고정하면 테스트나 문서에 쓴 출력이 그�
 ## 포함된 예시 데이터
 
 `examples/kr_benefits_2026_12.json`에는 2026년 12월 기준으로 공식 누리집에서
-확인한 7개 항목이 들어 있습니다.
+확인한 10개 항목이 들어 있습니다. 새로 넣은 항목은 2026년 12월 8일에
+정부24 혜택알리미·소관 기관 누리집에서 신청 기간과 대상을 다시 확인했습니다.
 
-| 혜택 | 마감 | 공식 안내 |
-| --- | --- | --- |
-| 청년문화예술패스 추가발급 신청 | 2026-12-10 | youthculturepass.or.kr |
-| 문화누리카드 지원금 사용 | 2026-12-31 | mnuri.kr |
-| 청년문화예술패스 포인트 결제 | 2026-12-31 | youthculturepass.or.kr |
-| 국가건강검진 수검 | 2026-12-31 | nhis.or.kr |
-| 에너지바우처 신규 신청 | 2026-12-31 | energyv.or.kr |
-| 카드포인트 통합조회·계좌입금 | 상시 | cardpoint.or.kr |
-| K-패스 대중교통 환급 | 상시 | korea-pass.kr |
+| 혜택 | 분야 | 마감 | 공식 안내 |
+| --- | --- | --- | --- |
+| 청년문화예술패스 추가발급 신청 | 문화 | 2026-12-10 | youthculturepass.or.kr |
+| 문화누리카드 지원금 사용 | 문화 | 2026-12-31 | mnuri.kr |
+| 청년문화예술패스 포인트 결제 | 문화 | 2026-12-31 | youthculturepass.or.kr |
+| 국가건강검진 수검 | 건강 | 2026-12-31 | nhis.or.kr |
+| 에너지바우처 신규 신청 | 복지 | 2026-12-31 | energyv.or.kr |
+| 소상공인·자영업자 새출발기금 채무조정 | 금융 | 2026-12-31 | newstartfund.or.kr |
+| 복지할인 고효율가전 구매비용 지원 | 에너지 | 2026-12-31 | en-ter.co.kr |
+| 국민내일배움카드 훈련비 지원 | 고용 | 상시 | work24.go.kr |
+| 카드포인트 통합조회·계좌입금 | 금융 | 상시 | cardpoint.or.kr |
+| K-패스 대중교통 환급 | 교통 | 상시 | korea-pass.kr |
 
 > ⚠️ 예시 데이터는 도구 사용법을 보여 주기 위한 것입니다. 제도와 기한은
 > 예고 없이 바뀌므로, 실제 신청 전에는 반드시 `official_url`의 공식 안내를
@@ -160,11 +225,11 @@ D-Day 계산 기준일을 고정하면 테스트나 문서에 쓴 출력이 그�
 ## 개발
 
 ```bash
-python -m pytest          # 61개 테스트
+python -m pytest          # 77개 테스트
 ```
 
 - `src/kr_benefits_watcher/models.py` — 데이터 모델과 JSON 검증
-- `src/kr_benefits_watcher/tracker.py` — D-Day 계산, 필터, Markdown 요약
+- `src/kr_benefits_watcher/tracker.py` — D-Day 계산, 필터, Markdown·JSON 요약
 - `src/kr_benefits_watcher/ics.py` — RFC 5545 `.ics` 생성(줄바꿈·이스케이프 처리 포함)
 - `src/kr_benefits_watcher/cli.py` — `list` / `export-ics` / `check`
 

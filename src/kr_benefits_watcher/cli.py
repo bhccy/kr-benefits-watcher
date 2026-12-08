@@ -10,12 +10,21 @@ from importlib.resources import files
 from pathlib import Path
 from typing import Sequence
 
+from . import __version__
 from .ics import DEFAULT_CALENDAR_NAME, count_events, write_calendar
 from .models import Benefit, BenefitDataError, load_benefits, parse_benefits
-from .tracker import days_left, filter_benefits, is_expired, render_markdown
+from .tracker import (
+    days_left,
+    filter_benefits,
+    is_expired,
+    render_json,
+    render_markdown,
+)
 
 DEFAULT_DATA_FILE = "kr_benefits_2026_12.json"
 PROGRAM = "kr-benefits"
+
+FORMATS = {"markdown": "markdown", "md": "markdown", "json": "json"}
 
 
 def _iso_date(value: str) -> date:
@@ -37,6 +46,14 @@ def _non_negative_int(value: str) -> int:
     return number
 
 
+def _output_format(value: str) -> str:
+    key = value.strip().lower()
+    if key not in FORMATS:
+        choices = ", ".join(sorted(FORMATS))
+        raise argparse.ArgumentTypeError(f"출력 형식은 {choices} 중 하나입니다: {value!r}")
+    return FORMATS[key]
+
+
 def bundled_benefits() -> list[Benefit]:
     """Load the example dataset shipped inside the package."""
     resource = files("kr_benefits_watcher").joinpath("data", DEFAULT_DATA_FILE)
@@ -50,47 +67,69 @@ def _load(input_path: str | None) -> list[Benefit]:
     return bundled_benefits()
 
 
+def _add_filter_args(parser: argparse.ArgumentParser) -> None:
+    """The scope flags shared by ``list`` and ``export-ics``."""
+    parser.add_argument(
+        "--within-days",
+        type=_non_negative_int,
+        metavar="N",
+        help="N일 이내에 마감하는 항목만 (예: 14)",
+    )
+    parser.add_argument(
+        "--category",
+        metavar="분야",
+        help="분야로 거르기 (쉼표로 여러 개, 예: 문화,복지)",
+    )
+    parser.add_argument(
+        "--today",
+        type=_iso_date,
+        metavar="YYYY-MM-DD",
+        help="D-Day 계산 기준일 (기본: 오늘)",
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=PROGRAM,
         description=(
             "한국 정부 지원금·혜택의 마감일을 D-Day로 보여 주고, "
-            "캘린더(.ics)로 한꺼번에 등록해 주는 도구입니다."
+            "캘린더(.ics)·JSON·Markdown으로 내보내는 도구입니다."
         ),
-        epilog="예: kr-benefits list --within-days 14 / kr-benefits export-ics data.json -o deadlines.ics",
+        epilog=(
+            "예: kr-benefits list --within-days 14 / "
+            "kr-benefits list --format json -o deadlines.json / "
+            "kr-benefits export-ics data.json -o deadlines.ics --within-days 30"
+        ),
     )
     parser.add_argument(
         "--version",
         action="version",
-        version=f"{PROGRAM} 0.1.0",
+        version=f"{PROGRAM} {__version__}",
         help="버전을 보여 줍니다",
     )
     subparsers = parser.add_subparsers(dest="command", required=True, metavar="명령")
 
     list_parser = subparsers.add_parser(
-        "list", help="마감이 가까운 혜택을 Markdown 표로 보여 줍니다"
+        "list", help="마감이 가까운 혜택을 Markdown 표나 JSON으로 보여 줍니다"
     )
     list_parser.add_argument(
         "--input",
         metavar="JSON",
         help=f"데이터 파일 경로 (기본: 내장 예시 데이터 {DEFAULT_DATA_FILE})",
     )
+    _add_filter_args(list_parser)
     list_parser.add_argument(
-        "--within-days",
-        type=_non_negative_int,
-        metavar="N",
-        help="N일 이내에 마감하는 항목만 (예: 14)",
+        "--format",
+        type=_output_format,
+        default="markdown",
+        metavar="형식",
+        help="출력 형식: markdown 또는 json (기본: markdown)",
     )
     list_parser.add_argument(
-        "--category",
-        metavar="분야",
-        help="분야로 거르기 (쉼표로 여러 개, 예: 문화,복지)",
-    )
-    list_parser.add_argument(
-        "--today",
-        type=_iso_date,
-        metavar="YYYY-MM-DD",
-        help="D-Day 계산 기준일 (기본: 오늘)",
+        "-o",
+        "--output",
+        metavar="FILE",
+        help="화면 대신 파일로 저장합니다 (예: deadlines.json)",
     )
 
     export_parser = subparsers.add_parser(
@@ -109,11 +148,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_CALENDAR_NAME,
         help="캘린더 이름 (기본: %(default)s)",
     )
+    _add_filter_args(export_parser)
     export_parser.add_argument(
-        "--today",
-        type=_iso_date,
-        metavar="YYYY-MM-DD",
-        help="D-Day 계산 기준일 (기본: 오늘)",
+        "--include-expired",
+        action="store_true",
+        help="이미 지난 일회성 마감도 함께 넣습니다",
     )
 
     check_parser = subparsers.add_parser(
@@ -130,6 +169,21 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _emit(text: str, output: str | None) -> int:
+    """Print ``text`` or write it to ``output``, reporting where it went."""
+    if not text.endswith("\n"):
+        text += "\n"
+    if not output:
+        print(text, end="")
+        return 0
+    target = Path(output)
+    if str(target.parent) not in ("", "."):
+        target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text, encoding="utf-8")
+    print(f"저장했습니다: {target}")
+    return 0
+
+
 def _cmd_list(args: argparse.Namespace) -> int:
     benefits = _load(args.input)
     today = args.today or date.today()
@@ -139,17 +193,31 @@ def _cmd_list(args: argparse.Namespace) -> int:
         category=args.category,
         today=today,
     )
-    print(render_markdown(selected, today=today, within_days=args.within_days))
-    return 0
+    if args.format == "json":
+        text = render_json(selected, today=today, within_days=args.within_days)
+    else:
+        text = render_markdown(selected, today=today, within_days=args.within_days)
+    return _emit(text, args.output)
 
 
 def _cmd_export_ics(args: argparse.Namespace) -> int:
     benefits = _load(args.input)
     today = args.today or date.today()
-    target = write_calendar(
-        args.output, benefits, calendar_name=args.calendar_name, today=today
+    selected = filter_benefits(
+        benefits,
+        within_days=args.within_days,
+        category=args.category,
+        today=today,
+        include_expired=args.include_expired,
     )
-    events = count_events(benefits, today=today)
+    target = write_calendar(
+        args.output,
+        selected,
+        calendar_name=args.calendar_name,
+        today=today,
+        include_expired=args.include_expired,
+    )
+    events = count_events(selected, today=today, include_expired=args.include_expired)
     print(f"{events}개 마감일을 {target}에 저장했습니다.")
     print("구글 캘린더 → 설정 → 가져오기, 또는 파일을 열어 캘린더에 추가하세요.")
     return 0

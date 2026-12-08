@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kr-benefits-watcher"
-version = "0.1.0"
-description = "Korean public benefits and subsidy deadline tracker with a D-Day filter and an ICS calendar exporter"
+version = "0.2.0"
+description = "Korean public benefits and subsidy deadline tracker with a D-Day filter and ICS/JSON/Markdown exporters"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
 authors = [{ name = "bhccy" }]
-keywords = ["korea", "benefits", "subsidy", "deadline", "calendar", "ics", "cli"]
+keywords = ["korea", "benefits", "subsidy", "deadline", "calendar", "ics", "json", "cli"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Console",

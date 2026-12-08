@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import date
 
 import pytest
@@ -189,3 +190,22 @@ def test_render_markdown_escapes_pipes_and_newlines():
     text = tracker.render_markdown(items, today=TODAY)
     assert "가\\|나" in text
     assert "첫 줄 둘째 줄" in text
+
+
+def test_render_json_rolls_yearly_deadline_forward():
+    items = [make(id="nuri", deadline=date(2025, 12, 31), repeat_yearly=True)]
+    payload = json.loads(tracker.render_json(items, today=TODAY))
+    entry = payload["benefits"][0]
+    assert entry["deadline"] == "2025-12-31"
+    assert entry["effective_deadline"] == "2026-12-31"
+    assert entry["days_left"] == 25
+    assert entry["d_day"] == "D-25"
+
+
+def test_render_json_records_scope_and_count():
+    items = [make(id="a", deadline=date(2026, 12, 10)), make(id="b")]
+    payload = json.loads(tracker.render_json(items, today=TODAY, within_days=7))
+    assert payload["within_days"] == 7
+    assert payload["count"] == 2
+    assert payload["generated_at"] == "2026-12-06"
+    assert [entry["id"] for entry in payload["benefits"]] == ["a", "b"]
