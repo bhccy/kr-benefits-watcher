@@ -2,6 +2,7 @@
 
 from .models import Benefit, BenefitDataError, load_benefits, parse_benefits
 from .tracker import (
+    SOON_DAYS,
     days_left,
     effective_deadline,
     filter_benefits,
@@ -16,6 +17,7 @@ __all__ = [
     "BenefitDataError",
     "load_benefits",
     "parse_benefits",
+    "SOON_DAYS",
     "days_left",
     "effective_deadline",
     "filter_benefits",
@@ -25,4 +27,4 @@ __all__ = [
     "render_markdown",
 ]
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"

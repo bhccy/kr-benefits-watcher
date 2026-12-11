@@ -9,6 +9,7 @@ from typing import Iterable, Sequence
 from .models import Benefit
 
 DEFAULT_TITLE = "한국 지원금·혜택 마감 요약"
+SOON_DAYS = 30  # "30일 이내 마감"으로 세는 기준
 
 
 def _add_years(value: date, years: int) -> date:
@@ -85,6 +86,8 @@ def filter_benefits(
 
     ``within_days`` keeps only deadlines that fall between today and that many
     days ahead (ongoing benefits have no D-Day and are dropped when it is set).
+    It is a window from today on: a deadline that already passed is outside it,
+    so ``include_expired`` only widens a window-less selection.
     ``category`` is matched case-insensitively; a comma-separated list keeps any
     of the named categories.
     """
@@ -101,13 +104,15 @@ def filter_benefits(
     selected: list[Benefit] = []
     for benefit in benefits:
         left = days_left(benefit, current)
-        if not include_expired and left is not None and left < 0:
-            continue
         if wanted is not None and benefit.category.casefold() not in wanted:
             continue
         if within_days is not None:
-            if left is None or left > within_days:
+            # 오늘부터 N일째까지의 창. 이미 지난 마감은 창 밖이므로
+            # include_expired와 함께 써도 들어오지 않습니다.
+            if left is None or not 0 <= left <= within_days:
                 continue
+        elif not include_expired and left is not None and left < 0:
+            continue
         selected.append(benefit)
 
     return sorted(selected, key=lambda benefit: _sort_key(benefit, current))
@@ -183,9 +188,11 @@ def render_markdown(
     soon = sum(
         1
         for benefit in ordered
-        if (left := days_left(benefit, current)) is not None and 0 <= left <= 30
+        if (left := days_left(benefit, current)) is not None and 0 <= left <= SOON_DAYS
     )
-    lines.append(f"- 총 {len(ordered)}건 · 30일 이내 마감 {soon}건 · 상시 {ongoing}건")
+    lines.append(
+        f"- 총 {len(ordered)}건 · {SOON_DAYS}일 이내 마감 {soon}건 · 상시 {ongoing}건"
+    )
     lines.append(
         "- 마감일과 자격은 기관 사정으로 바뀔 수 있으니 신청 전 공식 안내를 확인하세요."
     )

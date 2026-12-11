@@ -97,6 +97,36 @@ def test_filter_within_days_drops_ongoing_items():
     assert tracker.filter_benefits(items, within_days=30, today=TODAY) == []
 
 
+def test_filter_within_days_is_a_window_from_today():
+    items = [
+        make(id="today", deadline=TODAY),
+        make(id="tomorrow", deadline=date(2026, 12, 7)),
+        make(id="yesterday", deadline=date(2026, 12, 5)),
+    ]
+    kept = tracker.filter_benefits(items, within_days=0, today=TODAY)
+    assert [item.id for item in kept] == ["today"]
+
+
+def test_filter_within_days_keeps_window_outside_expired_items():
+    # 창은 오늘부터 N일째까지이므로, include_expired를 켜도 지난 마감은 들어오지 않습니다.
+    items = [
+        make(id="old", deadline=date(2025, 1, 31)),
+        make(id="soon", deadline=date(2026, 12, 8)),
+    ]
+    kept = tracker.filter_benefits(items, within_days=5, today=TODAY, include_expired=True)
+    assert [item.id for item in kept] == ["soon"]
+
+
+def test_filter_include_expired_without_window_keeps_everything():
+    items = [
+        make(id="old", deadline=date(2025, 1, 31)),
+        make(id="soon", deadline=date(2026, 12, 8)),
+        make(id="always"),
+    ]
+    kept = tracker.filter_benefits(items, today=TODAY, include_expired=True)
+    assert [item.id for item in kept] == ["old", "soon", "always"]
+
+
 def test_filter_without_within_days_keeps_ongoing_items_last():
     items = [
         make(id="always"),

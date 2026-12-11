@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from kr_benefits_watcher import __version__
 from kr_benefits_watcher.cli import DEFAULT_DATA_FILE, main
 from kr_benefits_watcher.models import BenefitDataError, load_benefits
 
@@ -25,7 +26,7 @@ def test_version_flag(capsys):
     with pytest.raises(SystemExit) as excinfo:
         main(["--version"])
     assert excinfo.value.code == 0
-    assert "0.2.0" in capsys.readouterr().out
+    assert f"kr-benefits {__version__}" in capsys.readouterr().out
 
 
 def test_help_lists_every_command(capsys):
@@ -109,6 +110,67 @@ def test_check_accepts_valid_file(capsys):
     assert "전체 10건" in out
     assert "상시 3건" in out
     assert "D-4" in out
+
+
+def test_check_shows_effective_deadline_for_yearly_benefit(tmp_path, capsys):
+    path = write_json(
+        tmp_path,
+        [
+            {
+                "id": "nuri",
+                "title": "문화누리카드",
+                "category": "문화",
+                "deadline": "2025-12-31",
+                "repeat_yearly": True,
+            }
+        ],
+    )
+    assert main(["check", str(path), "--today", TODAY]) == 0
+    out = capsys.readouterr().out
+    # D-25는 올해(2026-12-31) 기준이므로, 파일에 적힌 지난 날짜를 그대로 쓰면 안 됩니다.
+    assert "- D-25 문화누리카드 (2026-12-31, 매년 반복)" in out
+    assert "2025-12-31" not in out
+    assert "마감 지남" not in out
+
+
+def test_check_prints_d_day_on_the_deadline_day(tmp_path, capsys):
+    path = write_json(
+        tmp_path, [{"id": "today", "title": "오늘 마감", "category": "복지", "deadline": TODAY}]
+    )
+    assert main(["check", str(path), "--today", TODAY]) == 0
+    out = capsys.readouterr().out
+    assert "- D-Day 오늘 마감 (2026-12-06)" in out
+    assert "D-0" not in out
+
+
+def test_check_sorts_soon_items_by_days_left(tmp_path, capsys):
+    path = write_json(
+        tmp_path,
+        [
+            {"id": "late", "title": "나중", "category": "복지", "deadline": "2026-12-31"},
+            {"id": "soon", "title": "먼저", "category": "복지", "deadline": "2026-12-08"},
+            {"id": "today", "title": "오늘", "category": "복지", "deadline": TODAY},
+        ],
+    )
+    assert main(["check", str(path), "--today", TODAY]) == 0
+    lines = [line for line in capsys.readouterr().out.splitlines() if line.startswith("  - ")]
+    assert lines == [
+        "  - D-Day 오늘 (2026-12-06)",
+        "  - D-2 먼저 (2026-12-08)",
+        "  - D-25 나중 (2026-12-31)",
+    ]
+
+
+def test_check_lists_expired_items_with_their_dates(tmp_path, capsys):
+    path = write_json(
+        tmp_path,
+        [
+            {"id": "gone", "title": "지난 혜택", "category": "복지", "deadline": "2026-11-30"},
+            {"id": "now", "title": "이번 혜택", "category": "복지", "deadline": "2026-12-20"},
+        ],
+    )
+    assert main(["check", str(path), "--today", TODAY]) == 0
+    assert "마감 지남 1건: gone (2026-11-30)" in capsys.readouterr().out
 
 
 def test_check_rejects_duplicate_ids(tmp_path, capsys):

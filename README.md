@@ -74,6 +74,9 @@ kr-benefits list --within-days 30 --category 건강
 `--category`는 쉼표로 여러 분야를 넣을 수 있고, 대소문자를 구분하지 않습니다.
 같은 두 옵션은 `export-ics`에도 그대로 쓸 수 있습니다.
 
+`--within-days`는 **오늘부터 N일째까지의 창**이므로, 이미 지난 마감은 창 밖입니다.
+지난 마감까지 함께 보려면 `--within-days` 없이 `--include-expired`만 씁니다.
+
 ### 3. 캘린더로 내보내기
 
 ```bash
@@ -97,6 +100,10 @@ export-ics examples/kr_benefits_2026_12.json -o culture.ics --category 문화 --
 # 이미 지난 마감까지 한꺼번에 (기록용)
 export-ics examples/kr_benefits_2026_12.json -o all.ics --include-expired
 ```
+
+`--include-expired`는 `--within-days`의 창을 넓히지 않습니다. 두 옵션을 함께 쓰면
+창 안의 마감만 남고, 지난 마감은 날짜와 상관없이 빠집니다(창 밖이므로).
+지난 마감을 기록으로 남기려면 `--within-days` 없이 `--include-expired`만 씁니다.
 
 **구글 캘린더**: 캘린더 설정 → 가져오기 → `.ics` 파일 선택
 **애플 캘린더**: 파일을 열거나 `파일 > 가져오기`
@@ -155,8 +162,15 @@ OK  examples/kr_benefits_2026_12.json
   전체 10건 · 다가오는 마감 7건 (30일 이내 7건) · 상시 3건
   분야: 건강, 고용, 교통, 금융, 문화, 복지, 에너지
   - D-2 청년문화예술패스 추가발급 신청 (2026-12-10)
+  - D-23 국가건강검진 수검 (2026-12-31, 매년 반복)
   ...
 ```
+
+- 다가오는 마감은 **D-Day가 가까운 순서**로 보여 줍니다.
+- 지난 일회성 마감은 `마감 지남 N건: id (마감일)`로 따로 모아 보여 줍니다.
+- D-Day와 마감일은 `list`와 같은 규칙입니다. 매년 반복하는 혜택은 파일에 적힌 지난
+  날짜 대신 **올해(또는 다음 회차) 날짜**를 보여 주고 `, 매년 반복`을 덧붙입니다.
+  마감 당일은 `D-Day`입니다.
 
 JSON 형식이 틀리거나 `id`가 중복되거나 날짜가 `YYYY-MM-DD`가 아니면
 어느 항목이 문제인지 알려 주고 종료 코드 `1`로 끝납니다.
@@ -225,7 +239,7 @@ D-Day 계산 기준일을 고정하면 테스트나 문서에 쓴 출력이 그�
 ## 개발
 
 ```bash
-python -m pytest          # 77개 테스트
+python -m pytest          # 85개 테스트
 ```
 
 - `src/kr_benefits_watcher/models.py` — 데이터 모델과 JSON 검증

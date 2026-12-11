@@ -200,6 +200,42 @@ def test_export_ics_include_expired(tmp_path, capsys):
     assert with_expired.read_bytes().decode("utf-8").count("BEGIN:VEVENT") == 2
 
 
+def test_export_ics_within_days_ignores_expired_outside_window(tmp_path, capsys):
+    path = write_json(
+        tmp_path,
+        [
+            {
+                "id": "ancient",
+                "title": "아주 오래전 마감",
+                "category": "복지",
+                "deadline": "2025-01-31",
+            },
+            {"id": "now", "title": "이번 혜택", "category": "복지", "deadline": "2026-12-08"},
+        ],
+    )
+    target = tmp_path / "window.ics"
+    assert (
+        main(
+            [
+                "export-ics",
+                str(path),
+                "-o",
+                str(target),
+                "--today",
+                TODAY,
+                "--within-days",
+                "5",
+                "--include-expired",
+            ]
+        )
+        == 0
+    )
+    content = target.read_bytes().decode("utf-8")
+    assert content.count("BEGIN:VEVENT") == 1
+    assert "DTSTART;VALUE=DATE:20261208" in content
+    assert "1개 마감일을" in capsys.readouterr().out
+
+
 def test_export_ics_calendar_name_still_supported(tmp_path):
     target = tmp_path / "named.ics"
     assert (

@@ -14,8 +14,11 @@ from . import __version__
 from .ics import DEFAULT_CALENDAR_NAME, count_events, write_calendar
 from .models import Benefit, BenefitDataError, load_benefits, parse_benefits
 from .tracker import (
+    SOON_DAYS,
     days_left,
+    effective_deadline,
     filter_benefits,
+    format_d_day,
     is_expired,
     render_json,
     render_markdown,
@@ -223,6 +226,15 @@ def _cmd_export_ics(args: argparse.Namespace) -> int:
     return 0
 
 
+def _deadline_label(benefit: Benefit, today: date) -> str:
+    """마감일 표기. 매년 반복은 올해로 넘긴 실제 적용일을 쓰고 그 사실을 덧붙입니다."""
+    deadline = effective_deadline(benefit, today)
+    text = deadline.isoformat() if deadline is not None else "-"
+    if benefit.repeat_yearly:
+        text += ", 매년 반복"
+    return text
+
+
 def _cmd_check(args: argparse.Namespace) -> int:
     benefits = _load(args.input)
     today = args.today or date.today()
@@ -237,24 +249,30 @@ def _cmd_check(args: argparse.Namespace) -> int:
     soon = [
         benefit
         for benefit in upcoming
-        if (left := days_left(benefit, today)) is not None and left <= 30
+        if (left := days_left(benefit, today)) is not None and left <= SOON_DAYS
     ]
+    soon.sort(key=lambda benefit: (days_left(benefit, today), benefit.title))
 
     print(f"OK  {args.input}")
     print(
         f"  전체 {len(benefits)}건 · 다가오는 마감 {len(upcoming)}건"
-        f" (30일 이내 {len(soon)}건) · 상시 {len(ongoing)}건"
+        f" ({SOON_DAYS}일 이내 {len(soon)}건) · 상시 {len(ongoing)}건"
     )
     if expired:
         print(
             f"  마감 지남 {len(expired)}건: "
-            + ", ".join(benefit.id for benefit in expired)
+            + ", ".join(
+                f"{benefit.id} ({_deadline_label(benefit, today)})"
+                for benefit in expired
+            )
         )
     categories = sorted({benefit.category for benefit in benefits})
     print("  분야: " + ", ".join(categories))
     for benefit in soon:
-        left = days_left(benefit, today)
-        print(f"  - D-{left} {benefit.title} ({benefit.deadline.isoformat()})")
+        print(
+            f"  - {format_d_day(days_left(benefit, today))} {benefit.title}"
+            f" ({_deadline_label(benefit, today)})"
+        )
     return 0
 
 
