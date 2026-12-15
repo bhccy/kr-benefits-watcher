@@ -12,7 +12,7 @@ from typing import Sequence
 
 from . import __version__
 from .ics import DEFAULT_CALENDAR_NAME, count_events, write_calendar
-from .models import Benefit, BenefitDataError, load_benefits, parse_benefits
+from .models import Benefit, BenefitDataError, load_benefits, parse_benefits, parse_date
 from .tracker import (
     SOON_DAYS,
     days_left,
@@ -25,18 +25,23 @@ from .tracker import (
 )
 
 DEFAULT_DATA_FILE = "kr_benefits_2026_12.json"
+BUNDLED_LABEL = f"내장 예시 데이터({DEFAULT_DATA_FILE})"
 PROGRAM = "kr-benefits"
 
 FORMATS = {"markdown": "markdown", "md": "markdown", "json": "json"}
 
 
 def _iso_date(value: str) -> date:
+    """Accept only a full ``YYYY-MM-DD`` date, on every supported Python."""
     try:
-        return date.fromisoformat(value)
-    except ValueError as exc:
+        parsed = parse_date(value)
+    except BenefitDataError as exc:
         raise argparse.ArgumentTypeError(
             f"날짜는 YYYY-MM-DD 형식이어야 합니다: {value!r}"
         ) from exc
+    if parsed is None:
+        raise argparse.ArgumentTypeError("날짜를 비울 수 없습니다")
+    return parsed
 
 
 def _non_negative_int(value: str) -> int:
@@ -84,11 +89,35 @@ def _add_filter_args(parser: argparse.ArgumentParser) -> None:
         help="분야로 거르기 (쉼표로 여러 개, 예: 문화,복지)",
     )
     parser.add_argument(
+        "--search",
+        "-q",
+        metavar="말",
+        help="이름·분야·대상·주관에 든 말로 찾기 (여러 말은 모두 들어간 것만)",
+    )
+    parser.add_argument(
         "--today",
         type=_iso_date,
         metavar="YYYY-MM-DD",
         help="D-Day 계산 기준일 (기본: 오늘)",
     )
+
+
+def _warn_unknown_categories(benefits: Sequence[Benefit], category: str | None) -> None:
+    """A typo in ``--category`` would otherwise just return an empty table."""
+    if not category:
+        return
+    known = {benefit.category.casefold(): benefit.category for benefit in benefits}
+    requested = [part.strip() for part in category.split(",") if part.strip()]
+    unknown = [part for part in requested if part.casefold() not in known]
+    if unknown:
+        print(
+            "경고: 데이터에 없는 분야입니다: "
+            + ", ".join(unknown)
+            + " (사용 가능: "
+            + ", ".join(sorted(known.values()))
+            + ")",
+            file=sys.stderr,
+        )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -100,8 +129,10 @@ def build_parser() -> argparse.ArgumentParser:
         ),
         epilog=(
             "예: kr-benefits list --within-days 14 / "
+            "kr-benefits list -q 청년 --category 문화 / "
             "kr-benefits list --format json -o deadlines.json / "
-            "kr-benefits export-ics data.json -o deadlines.ics --within-days 30"
+            "kr-benefits export-ics -o deadlines.ics --within-days 30 --remind-days 3 / "
+            "kr-benefits check --json"
         ),
     )
     parser.add_argument(
@@ -134,11 +165,22 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="FILE",
         help="화면 대신 파일로 저장합니다 (예: deadlines.json)",
     )
+    list_parser.add_argument(
+        "--include-expired",
+        action="store_true",
+        help="이미 지난 일회성 마감도 함께 넣습니다 (--within-days를 쓰면 창 안만)",
+    )
 
     export_parser = subparsers.add_parser(
         "export-ics", help="마감일을 .ics 캘린더 파일로 내보냅니다"
     )
-    export_parser.add_argument("input", metavar="JSON", help="데이터 파일 경로")
+    export_parser.add_argument(
+        "input",
+        nargs="?",
+        metavar="JSON",
+        default=None,
+        help=f"데이터 파일 경로 (기본: {BUNDLED_LABEL})",
+    )
     export_parser.add_argument(
         "-o",
         "--output",
@@ -157,16 +199,35 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="이미 지난 일회성 마감도 함께 넣습니다",
     )
+    export_parser.add_argument(
+        "--remind-days",
+        type=_non_negative_int,
+        action="append",
+        metavar="N",
+        help="마감 N일 전에 캘린더 알림 (여러 번 지정 가능, 0은 당일)",
+    )
 
     check_parser = subparsers.add_parser(
         "check", help="데이터 파일이 올바른지 검사하고 요약을 보여 줍니다"
     )
-    check_parser.add_argument("input", metavar="JSON", help="데이터 파일 경로")
+    check_parser.add_argument(
+        "input",
+        nargs="?",
+        metavar="JSON",
+        default=None,
+        help=f"데이터 파일 경로 (기본: {BUNDLED_LABEL})",
+    )
     check_parser.add_argument(
         "--today",
         type=_iso_date,
         metavar="YYYY-MM-DD",
         help="만료 판정 기준일 (기본: 오늘)",
+    )
+    check_parser.add_argument(
+        "--json",
+        action="store_true",
+        dest="as_json",
+        help="사람이 읽는 요약 대신 기계가 읽을 JSON으로 내보냅니다",
     )
 
     return parser
@@ -190,26 +251,39 @@ def _emit(text: str, output: str | None) -> int:
 def _cmd_list(args: argparse.Namespace) -> int:
     benefits = _load(args.input)
     today = args.today or date.today()
+    _warn_unknown_categories(benefits, args.category)
     selected = filter_benefits(
         benefits,
         within_days=args.within_days,
         category=args.category,
+        search=args.search,
         today=today,
+        include_expired=args.include_expired,
     )
     if args.format == "json":
-        text = render_json(selected, today=today, within_days=args.within_days)
+        text = render_json(
+            selected, today=today, within_days=args.within_days, search=args.search
+        )
     else:
-        text = render_markdown(selected, today=today, within_days=args.within_days)
+        text = render_markdown(
+            selected,
+            today=today,
+            within_days=args.within_days,
+            search=args.search,
+            include_expired=args.include_expired,
+        )
     return _emit(text, args.output)
 
 
 def _cmd_export_ics(args: argparse.Namespace) -> int:
     benefits = _load(args.input)
     today = args.today or date.today()
+    _warn_unknown_categories(benefits, args.category)
     selected = filter_benefits(
         benefits,
         within_days=args.within_days,
         category=args.category,
+        search=args.search,
         today=today,
         include_expired=args.include_expired,
     )
@@ -219,9 +293,16 @@ def _cmd_export_ics(args: argparse.Namespace) -> int:
         calendar_name=args.calendar_name,
         today=today,
         include_expired=args.include_expired,
+        remind_days=args.remind_days,
     )
     events = count_events(selected, today=today, include_expired=args.include_expired)
     print(f"{events}개 마감일을 {target}에 저장했습니다.")
+    if args.remind_days:
+        labels = [
+            "당일" if value == 0 else f"{value}일 전"
+            for value in sorted(set(args.remind_days), reverse=True)
+        ]
+        print("알림: 마감 " + ", ".join(labels))
     print("구글 캘린더 → 설정 → 가져오기, 또는 파일을 열어 캘린더에 추가하세요.")
     return 0
 
@@ -235,10 +316,10 @@ def _deadline_label(benefit: Benefit, today: date) -> str:
     return text
 
 
-def _cmd_check(args: argparse.Namespace) -> int:
-    benefits = _load(args.input)
-    today = args.today or date.today()
-
+def _check_selection(
+    benefits: Sequence[Benefit], today: date
+) -> tuple[list[Benefit], list[Benefit], list[Benefit], list[Benefit]]:
+    """Split a dataset into ongoing, expired, upcoming and soon-due entries."""
     ongoing = [benefit for benefit in benefits if benefit.deadline is None]
     expired = [benefit for benefit in benefits if is_expired(benefit, today)]
     upcoming = [
@@ -252,8 +333,47 @@ def _cmd_check(args: argparse.Namespace) -> int:
         if (left := days_left(benefit, today)) is not None and left <= SOON_DAYS
     ]
     soon.sort(key=lambda benefit: (days_left(benefit, today), benefit.title))
+    return ongoing, expired, upcoming, soon
 
-    print(f"OK  {args.input}")
+
+def _check_entry(benefit: Benefit, today: date) -> dict[str, object]:
+    left = days_left(benefit, today)
+    deadline = effective_deadline(benefit, today)
+    return {
+        "id": benefit.id,
+        "title": benefit.title,
+        "category": benefit.category,
+        "deadline": deadline.isoformat() if deadline is not None else None,
+        "repeat_yearly": benefit.repeat_yearly,
+        "days_left": left,
+        "d_day": format_d_day(left),
+    }
+
+
+def _cmd_check(args: argparse.Namespace) -> int:
+    benefits = _load(args.input)
+    today = args.today or date.today()
+    ongoing, expired, upcoming, soon = _check_selection(benefits, today)
+    categories = sorted({benefit.category for benefit in benefits})
+    source = args.input or BUNDLED_LABEL
+
+    if args.as_json:
+        payload = {
+            "ok": True,
+            "input": source,
+            "today": today.isoformat(),
+            "count": len(benefits),
+            "upcoming": len(upcoming),
+            "soon": len(soon),
+            "ongoing": len(ongoing),
+            "categories": categories,
+            "expired": [_check_entry(benefit, today) for benefit in expired],
+            "soon_items": [_check_entry(benefit, today) for benefit in soon],
+        }
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return 0
+
+    print(f"OK  {source}")
     print(
         f"  전체 {len(benefits)}건 · 다가오는 마감 {len(upcoming)}건"
         f" ({SOON_DAYS}일 이내 {len(soon)}건) · 상시 {len(ongoing)}건"
@@ -266,7 +386,6 @@ def _cmd_check(args: argparse.Namespace) -> int:
                 for benefit in expired
             )
         )
-    categories = sorted({benefit.category for benefit in benefits})
     print("  분야: " + ", ".join(categories))
     for benefit in soon:
         print(

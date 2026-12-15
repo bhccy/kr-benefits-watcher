@@ -239,3 +239,103 @@ def test_render_json_records_scope_and_count():
     assert payload["count"] == 2
     assert payload["generated_at"] == "2026-12-06"
     assert [entry["id"] for entry in payload["benefits"]] == ["a", "b"]
+
+
+# ------------------------------------------------------------------- search
+def search_fixture() -> list[Benefit]:
+    return [
+        make(
+            id="youth-culture-pass",
+            title="청년문화예술패스 추가발급 신청",
+            category="문화",
+            deadline=date(2026, 12, 10),
+            eligibility="2006~2007년생(19~20세) 중 미발급자",
+            source_org="한국문화예술위원회",
+        ),
+        make(
+            id="energy-voucher",
+            title="에너지바우처 신규 신청",
+            category="복지",
+            deadline=date(2026, 12, 31),
+            eligibility="에너지취약계층 세대",
+            source_org="한국에너지공단",
+        ),
+        make(id="k-pass", title="K-패스 대중교통 환급", category="교통"),
+    ]
+
+
+def test_matches_search_finds_a_word_in_the_title():
+    benefit = search_fixture()[0]
+    assert tracker.matches_search(benefit, "청년") is True
+
+
+def test_matches_search_looks_at_eligibility_and_source_org():
+    benefit = search_fixture()[0]
+    assert tracker.matches_search(benefit, "미발급자") is True
+    assert tracker.matches_search(benefit, "한국문화예술위원회") is True
+
+
+def test_matches_search_looks_at_category_and_id():
+    benefit = search_fixture()[2]
+    assert tracker.matches_search(benefit, "교통") is True
+    assert tracker.matches_search(benefit, "k-pass") is True
+
+
+def test_matches_search_requires_every_word():
+    benefit = search_fixture()[1]
+    assert tracker.matches_search(benefit, "에너지 신청") is True
+    assert tracker.matches_search(benefit, "에너지 청년") is False
+
+
+def test_matches_search_ignores_case_and_extra_spaces():
+    benefit = search_fixture()[2]
+    assert tracker.matches_search(benefit, "  K-PASS  ") is True
+
+
+def test_matches_search_with_an_empty_query_matches_everything():
+    benefit = search_fixture()[2]
+    assert tracker.matches_search(benefit, "") is True
+    assert tracker.matches_search(benefit, "   ") is True
+
+
+def test_filter_applies_search_alongside_the_other_filters():
+    items = search_fixture()
+    kept = tracker.filter_benefits(items, search="청년", today=TODAY)
+    assert [item.id for item in kept] == ["youth-culture-pass"]
+
+    kept = tracker.filter_benefits(items, search="신청", category="복지", today=TODAY)
+    assert [item.id for item in kept] == ["energy-voucher"]
+
+    kept = tracker.filter_benefits(items, search="청년", within_days=1, today=TODAY)
+    assert kept == []
+
+
+def test_filter_with_an_unknown_search_word_keeps_nothing():
+    assert tracker.filter_benefits(search_fixture(), search="없는말", today=TODAY) == []
+
+
+def test_render_markdown_records_the_search_word():
+    text = tracker.render_markdown(
+        search_fixture()[:1], today=TODAY, search=" 청년 "
+    )
+    assert '범위: 전체 · 검색어 "청년"' in text
+
+
+def test_render_markdown_marks_expired_inclusion():
+    text = tracker.render_markdown([], today=TODAY, include_expired=True)
+    assert "범위: 전체 (지난 마감 포함)" in text
+
+
+def test_render_markdown_keeps_the_scope_plain_without_flags():
+    text = tracker.render_markdown([], today=TODAY)
+    assert "범위: 전체\n" in text
+
+
+def test_render_json_records_the_search_word():
+    payload = json.loads(tracker.render_json(search_fixture()[:1], today=TODAY, search="청년"))
+    assert payload["search"] == "청년"
+
+
+def test_render_json_has_null_search_without_a_query():
+    payload = json.loads(tracker.render_json(search_fixture()[:1], today=TODAY))
+    assert payload["search"] is None

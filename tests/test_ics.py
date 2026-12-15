@@ -183,3 +183,76 @@ def test_count_events_counts_only_dated_items():
 def test_calendar_name_is_escaped():
     content = build(make(deadline=date(2026, 12, 31)), calendar_name="지원금, 마감")
     assert "X-WR-CALNAME:지원금\\, 마감" in content
+
+
+# ---------------------------------------------------------------- reminders
+def test_no_alarm_is_written_by_default():
+    content = build(make(deadline=date(2026, 12, 31)))
+    assert "VALARM" not in content
+
+
+def test_reminder_adds_a_display_alarm():
+    content = build(make(title="문화누리카드", deadline=date(2026, 12, 31)), remind_days=[3])
+    assert content.count("BEGIN:VALARM") == 1
+    assert "ACTION:DISPLAY" in content
+    assert "DESCRIPTION:문화누리카드 마감" in content
+    assert "TRIGGER:-P3D" in content
+    assert content.count("END:VALARM") == 1
+
+
+def test_several_reminders_are_sorted_and_deduplicated():
+    content = build(make(deadline=date(2026, 12, 31)), remind_days=[1, 7, 1, 0])
+    triggers = [line for line in content.split("\r\n") if line.startswith("TRIGGER:")]
+    assert triggers == ["TRIGGER:-P7D", "TRIGGER:-P1D", "TRIGGER:-P0D"]
+
+
+def test_alarm_stays_inside_its_event():
+    content = build(make(deadline=date(2026, 12, 31)), remind_days=[2])
+    block = event_blocks(content)[0]
+    assert block.count("BEGIN:VALARM") == 1
+    assert "TRIGGER:-P2D" in block
+    assert block.count("END:VALARM") == 1
+
+
+def test_each_event_gets_its_own_alarm():
+    content = build(
+        make(id="a", deadline=date(2026, 12, 10)),
+        make(id="b", deadline=date(2026, 12, 31)),
+        remind_days=[1],
+    )
+    assert content.count("BEGIN:VALARM") == 2
+    for block in event_blocks(content):
+        assert any(line == "TRIGGER:-P1D" for line in block)
+
+
+def test_alarm_description_is_escaped():
+    bs = chr(92)
+    content = build(make(title="쉼표, 제목", deadline=date(2026, 12, 31)), remind_days=[1])
+    assert "DESCRIPTION:쉼표" + bs + ", 제목 마감" in unfold(content)
+
+
+def test_reminder_days_reject_negatives():
+    with pytest.raises(ValueError):
+        build(make(deadline=date(2026, 12, 31)), remind_days=[-1])
+
+
+def test_reminder_days_reject_non_numbers():
+    with pytest.raises(ValueError):
+        build(make(deadline=date(2026, 12, 31)), remind_days=["3"])
+
+
+def test_normalise_remind_days_accepts_none():
+    assert ics.normalise_remind_days(None) == []
+
+
+def test_write_calendar_passes_reminders_through(tmp_path):
+    target = tmp_path / "reminded.ics"
+    ics.write_calendar(
+        target,
+        [make(deadline=date(2026, 12, 31))],
+        today=TODAY,
+        now=NOW,
+        remind_days=[7],
+    )
+    content = target.read_bytes().decode("utf-8")
+    assert "TRIGGER:-P7D" in content

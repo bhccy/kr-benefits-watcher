@@ -74,11 +74,38 @@ def _sort_key(benefit: Benefit, today: date) -> tuple[int, int, str]:
     return (1 if left is None else 0, left if left is not None else 0, benefit.title)
 
 
+def _search_terms(query: str) -> tuple[str, ...]:
+    return tuple(term.casefold() for term in query.split() if term)
+
+
+def matches_search(benefit: Benefit, query: str) -> bool:
+    """True when every word of ``query`` appears somewhere in the benefit.
+
+    The words are matched against the title, category, eligibility summary,
+    source organisation and id, case-insensitively. Several words narrow the
+    result (they are ANDed), and an empty query matches everything.
+    """
+    terms = _search_terms(query)
+    if not terms:
+        return True
+    haystack = " ".join(
+        (
+            benefit.title,
+            benefit.category,
+            benefit.eligibility,
+            benefit.source_org,
+            benefit.id,
+        )
+    ).casefold()
+    return all(term in haystack for term in terms)
+
+
 def filter_benefits(
     benefits: Iterable[Benefit],
     *,
     within_days: int | None = None,
     category: str | None = None,
+    search: str | None = None,
     today: date | None = None,
     include_expired: bool = False,
 ) -> list[Benefit]:
@@ -89,7 +116,8 @@ def filter_benefits(
     It is a window from today on: a deadline that already passed is outside it,
     so ``include_expired`` only widens a window-less selection.
     ``category`` is matched case-insensitively; a comma-separated list keeps any
-    of the named categories.
+    of the named categories. ``search`` keeps entries containing every word of
+    the query (see :func:`matches_search`).
     """
     current = date.today() if today is None else today
     if within_days is not None and within_days < 0:
@@ -105,6 +133,8 @@ def filter_benefits(
     for benefit in benefits:
         left = days_left(benefit, current)
         if wanted is not None and benefit.category.casefold() not in wanted:
+            continue
+        if search and not matches_search(benefit, search):
             continue
         if within_days is not None:
             # 오늘부터 N일째까지의 창. 이미 지난 마감은 창 밖이므로
@@ -144,22 +174,40 @@ def _link(benefit: Benefit) -> str:
     return f"[{_cell(label)}]({benefit.official_url})"
 
 
+def _scope_text(
+    within_days: int | None, search: str | None, include_expired: bool
+) -> str:
+    """One line describing the selection the table shows."""
+    scope = f"{within_days}일 이내 마감" if within_days is not None else "전체"
+    if within_days is None and include_expired:
+        scope += " (지난 마감 포함)"
+    if search and search.strip():
+        scope += f' · 검색어 "{search.strip()}"'
+    return scope
+
+
 def render_markdown(
     benefits: Sequence[Benefit],
     *,
     today: date | None = None,
     within_days: int | None = None,
     title: str = DEFAULT_TITLE,
+    search: str | None = None,
+    include_expired: bool = False,
 ) -> str:
-    """Render a summary table with D-Day, category, eligibility and official link."""
+    """Render a summary table with D-Day, category, eligibility and official link.
+
+    ``search`` and ``include_expired`` only describe the selection in the header
+    line; filtering itself happens in :func:`filter_benefits`.
+    """
     current = date.today() if today is None else today
     ordered = sorted(benefits, key=lambda benefit: _sort_key(benefit, current))
 
     lines = [f"# {title}", ""]
-    scope = "전체"
-    if within_days is not None:
-        scope = f"{within_days}일 이내 마감"
-    lines.append(f"기준일: {current.isoformat()} · 범위: {scope}")
+    lines.append(
+        f"기준일: {current.isoformat()} · 범위: "
+        f"{_scope_text(within_days, search, include_expired)}"
+    )
     lines.append("")
 
     if not ordered:
@@ -206,6 +254,7 @@ def render_json(
     today: date | None = None,
     within_days: int | None = None,
     title: str = DEFAULT_TITLE,
+    search: str | None = None,
 ) -> str:
     """Render the same selection as ``render_markdown`` as JSON for scripts.
 
@@ -230,6 +279,7 @@ def render_json(
         "title": title,
         "generated_at": current.isoformat(),
         "within_days": within_days,
+        "search": search.strip() if search and search.strip() else None,
         "count": len(entries),
         "benefits": entries,
     }

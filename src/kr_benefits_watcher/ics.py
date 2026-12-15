@@ -74,6 +74,35 @@ def _description(benefit: Benefit) -> str:
     return " / ".join(parts)
 
 
+def normalise_remind_days(remind_days: Iterable[int] | None) -> list[int]:
+    """Clean the reminder offsets: whole days, 0 or more, no repeats, latest first."""
+    days: list[int] = []
+    for value in remind_days or ():
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError(f"remind_days must be whole numbers, got {value!r}")
+        if value < 0:
+            raise ValueError(f"remind_days must be 0 or greater, got {value!r}")
+        if value not in days:
+            days.append(value)
+    return sorted(days, reverse=True)
+
+
+def _alarm_lines(benefit: Benefit, remind_days: Sequence[int]) -> list[str]:
+    """DISPLAY alarms fired a few days before an all-day deadline."""
+    lines: list[str] = []
+    for days in remind_days:
+        lines.extend(
+            [
+                "BEGIN:VALARM",
+                "ACTION:DISPLAY",
+                f"DESCRIPTION:{escape_text(f'{benefit.title} 마감')}",
+                f"TRIGGER:-P{days}D",
+                "END:VALARM",
+            ]
+        )
+    return lines
+
+
 def build_calendar(
     benefits: Iterable[Benefit],
     *,
@@ -82,6 +111,7 @@ def build_calendar(
     now: datetime | None = None,
     uid_domain: str = UID_DOMAIN,
     include_expired: bool = False,
+    remind_days: Iterable[int] | None = None,
 ) -> str:
     """Build an .ics document holding one all-day event per dated deadline.
 
@@ -89,9 +119,12 @@ def build_calendar(
     skipped, and a one-time deadline that already passed is left out unless
     ``include_expired`` is set. A calendar that already contains an event with
     the same UID is updated rather than duplicated by most clients.
+    ``remind_days`` adds a DISPLAY alarm that many days before each deadline
+    (0 = the day itself), so a phone calendar can warn before the date.
     """
     current = date.today() if today is None else today
     stamp = format_utc(now if now is not None else datetime.now(timezone.utc))
+    reminders = normalise_remind_days(remind_days)
 
     dated: list[tuple[date, Benefit]] = []
     for benefit in benefits:
@@ -133,6 +166,7 @@ def build_calendar(
         lines.append("TRANSP:TRANSPARENT")
         if benefit.repeat_yearly:
             lines.append("RRULE:FREQ=YEARLY")
+        lines.extend(_alarm_lines(benefit, reminders))
         lines.append("END:VEVENT")
 
     lines.append("END:VCALENDAR")
@@ -149,6 +183,7 @@ def write_calendar(
     today: date | None = None,
     now: datetime | None = None,
     include_expired: bool = False,
+    remind_days: Iterable[int] | None = None,
 ) -> Path:
     """Write ``build_calendar`` output to ``path`` (UTF-8, CRLF line endings)."""
     target = Path(path)
@@ -160,6 +195,7 @@ def write_calendar(
         today=today,
         now=now,
         include_expired=include_expired,
+        remind_days=remind_days,
     )
     target.write_bytes(content.encode("utf-8"))
     return target

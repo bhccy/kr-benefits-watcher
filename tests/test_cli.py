@@ -234,3 +234,185 @@ def test_dataset_includes_verified_december_2026_additions():
     assert benefits["national-learning-card"].source_org == "고용노동부"
     assert benefits["fresh-start-fund"].deadline == date(2026, 12, 31)
     assert benefits["kepco-efficient-appliance"].deadline == date(2026, 12, 31)
+
+
+# -------------------------------------------------------------- new in 0.3.0
+def test_list_search_filters_by_keyword(capsys):
+    assert main(["list", "--today", TODAY, "-q", "청년"]) == 0
+    out = capsys.readouterr().out
+    assert "청년문화예술패스 추가발급 신청" in out
+    assert "청년문화예술패스 포인트 결제" in out
+    assert "문화누리카드" not in out
+    assert '범위: 전체 · 검색어 "청년"' in out
+
+
+def test_list_search_without_a_match_shows_the_empty_message(capsys):
+    assert main(["list", "--today", TODAY, "--search", "없는말"]) == 0
+    out = capsys.readouterr().out
+    assert "조건에 맞는 항목이 없습니다." in out
+
+
+def test_list_include_expired_adds_past_deadlines(tmp_path, capsys):
+    path = write_json(
+        tmp_path,
+        [
+            {"id": "gone", "title": "지난 혜택", "category": "복지", "deadline": "2026-11-30"},
+            {"id": "now", "title": "이번 혜택", "category": "복지", "deadline": "2026-12-20"},
+        ],
+    )
+    assert main(["list", "--input", str(path), "--today", TODAY]) == 0
+    out = capsys.readouterr().out
+    assert "지난 혜택" not in out
+    assert "지난 마감 포함" not in out
+
+    assert main(["list", "--input", str(path), "--today", TODAY, "--include-expired"]) == 0
+    out = capsys.readouterr().out
+    assert "지난 혜택" in out
+    assert "D+6" in out
+    assert "지난 마감 포함" in out
+
+
+def test_list_warns_about_an_unknown_category(capsys):
+    assert main(["list", "--today", TODAY, "--category", "문화누리"]) == 0
+    captured = capsys.readouterr()
+    assert "경고: 데이터에 없는 분야입니다: 문화누리" in captured.err
+    assert "사용 가능: 건강, 고용" in captured.err
+    assert "조건에 맞는 항목이 없습니다." in captured.out
+
+
+def test_list_does_not_warn_for_a_known_category(capsys):
+    assert main(["list", "--today", TODAY, "--category", "문화"]) == 0
+    assert capsys.readouterr().err == ""
+
+
+def test_list_rejects_a_lenient_today_value(capsys):
+    with pytest.raises(SystemExit) as excinfo:
+        main(["list", "--today", "20261206"])
+    assert excinfo.value.code == 2
+    assert "YYYY-MM-DD" in capsys.readouterr().err
+
+
+def test_rejects_a_lenient_deadline_in_the_data(tmp_path, capsys):
+    path = write_json(
+        tmp_path, [{"id": "x", "title": "가", "category": "문화", "deadline": "20261231"}]
+    )
+    assert main(["check", str(path)]) == 1
+    assert "YYYY-MM-DD" in capsys.readouterr().err
+
+
+def test_check_uses_bundled_data_without_a_file(capsys):
+    assert main(["check", "--today", TODAY]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("OK")
+    assert "전체 10건" in out
+
+
+def test_check_json_reports_the_same_counts(capsys):
+    assert main(["check", "--json", "--today", TODAY]) == 0
+    out = capsys.readouterr().out
+    assert not out.startswith("OK")
+    payload = json.loads(out)
+    assert payload["ok"] is True
+    assert payload["today"] == TODAY
+    assert payload["count"] == 10
+    assert payload["upcoming"] == 7
+    assert payload["soon"] == 7
+    assert payload["ongoing"] == 3
+    assert payload["expired"] == []
+    assert payload["categories"][:2] == ["건강", "고용"]
+    first = payload["soon_items"][0]
+    assert first["id"] == "youth-culture-pass-signup"
+    assert first["days_left"] == 4
+    assert first["d_day"] == "D-4"
+
+
+def test_check_json_lists_expired_entries(tmp_path, capsys):
+    path = write_json(
+        tmp_path,
+        [{"id": "gone", "title": "지난 혜택", "category": "복지", "deadline": "2026-11-30"}],
+    )
+    assert main(["check", str(path), "--json", "--today", TODAY]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["input"] == str(path)
+    assert payload["expired"] == [
+        {
+            "id": "gone",
+            "title": "지난 혜택",
+            "category": "복지",
+            "deadline": "2026-11-30",
+            "repeat_yearly": False,
+            "days_left": -6,
+            "d_day": "D+6",
+        }
+    ]
+
+
+def test_export_ics_without_a_file_uses_bundled_data(tmp_path, capsys, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    assert main(["export-ics", "-o", "bundled.ics", "--today", TODAY]) == 0
+    content = (tmp_path / "bundled.ics").read_bytes().decode("utf-8")
+    assert content.count("BEGIN:VEVENT") == 7
+
+
+def test_export_ics_remind_days_writes_alarms(tmp_path, capsys):
+    target = tmp_path / "reminded.ics"
+    assert (
+        main(
+            [
+                "export-ics",
+                str(EXAMPLE_DATA),
+                "-o",
+                str(target),
+                "--today",
+                TODAY,
+                "--within-days",
+                "10",
+                "--remind-days",
+                "7",
+                "--remind-days",
+                "1",
+            ]
+        )
+        == 0
+    )
+    content = target.read_bytes().decode("utf-8")
+    assert content.count("BEGIN:VALARM") == 2
+    assert "TRIGGER:-P7D" in content
+    assert "TRIGGER:-P1D" in content
+    assert "알림: 마감 7일 전, 1일 전" in capsys.readouterr().out
+
+
+def test_export_ics_without_remind_days_has_no_alarms(tmp_path, capsys):
+    target = tmp_path / "plain.ics"
+    assert main(["export-ics", str(EXAMPLE_DATA), "-o", str(target), "--today", TODAY]) == 0
+    assert "VALARM" not in target.read_bytes().decode("utf-8")
+    assert "알림:" not in capsys.readouterr().out
+
+
+def test_export_ics_rejects_a_negative_reminder(tmp_path, capsys):
+    with pytest.raises(SystemExit) as excinfo:
+        main(["export-ics", str(EXAMPLE_DATA), "--remind-days", "-1"])
+    assert excinfo.value.code == 2
+
+
+def test_export_ics_search_filter(tmp_path, capsys):
+    target = tmp_path / "energy.ics"
+    assert (
+        main(
+            [
+                "export-ics",
+                str(EXAMPLE_DATA),
+                "-o",
+                str(target),
+                "--today",
+                TODAY,
+                "--search",
+                "에너지",
+            ]
+        )
+        == 0
+    )
+    content = target.read_bytes().decode("utf-8")
+    assert content.count("BEGIN:VEVENT") == 2
+    assert "에너지바우처" in content
+    assert "문화누리카드" not in content

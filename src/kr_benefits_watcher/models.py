@@ -22,8 +22,9 @@ therefore treated as "상시" (ongoing, no fixed D-Day).
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
@@ -32,18 +33,31 @@ class BenefitDataError(ValueError):
     """Raised when a benefit dataset cannot be read, parsed or validated."""
 
 
+_ISO_DATE_RE = re.compile(r"\A\d{4}-\d{2}-\d{2}\Z")
+
+
 def parse_date(value: Any, *, field: str = "deadline") -> date | None:
-    """Parse an ``YYYY-MM-DD`` value. ``None`` or ``""`` means "no fixed deadline"."""
+    """Parse a ``YYYY-MM-DD`` value. ``None`` or ``""`` means "no fixed deadline".
+
+    The shape is checked before ``date.fromisoformat`` so every supported Python
+    reads a dataset the same way: 3.11+ alone would also accept ``20261231``.
+    """
     if value is None or value == "":
         return None
+    if isinstance(value, datetime):
+        return value.date()
     if isinstance(value, date):
         return value
     text = str(value).strip()
+    if not _ISO_DATE_RE.match(text):
+        raise BenefitDataError(
+            f"{field} must be an ISO date (YYYY-MM-DD) or null, got {value!r}"
+        )
     try:
         return date.fromisoformat(text)
     except ValueError as exc:
         raise BenefitDataError(
-            f"{field} must be an ISO date (YYYY-MM-DD) or null, got {value!r}"
+            f"{field} is not a real calendar date: {value!r}"
         ) from exc
 
 
@@ -161,7 +175,8 @@ def load_benefits(path: str | Path) -> list[Benefit]:
     """Read and validate a benefit dataset from a JSON file."""
     file_path = Path(path)
     try:
-        text = file_path.read_text(encoding="utf-8")
+        # utf-8-sig so a dataset saved by a Windows editor (BOM prefix) still loads.
+        text = file_path.read_text(encoding="utf-8-sig")
     except FileNotFoundError as exc:
         raise BenefitDataError(f"file not found: {file_path}") from exc
     except OSError as exc:
