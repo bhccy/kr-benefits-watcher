@@ -20,6 +20,8 @@ from .tracker import (
     filter_benefits,
     format_d_day,
     is_expired,
+    lint_benefits,
+    render_csv,
     render_json,
     render_markdown,
 )
@@ -28,7 +30,7 @@ DEFAULT_DATA_FILE = "kr_benefits_2026_12.json"
 BUNDLED_LABEL = f"내장 예시 데이터({DEFAULT_DATA_FILE})"
 PROGRAM = "kr-benefits"
 
-FORMATS = {"markdown": "markdown", "md": "markdown", "json": "json"}
+FORMATS = {"markdown": "markdown", "md": "markdown", "json": "json", "csv": "csv"}
 
 
 def _iso_date(value: str) -> date:
@@ -130,6 +132,7 @@ def build_parser() -> argparse.ArgumentParser:
         epilog=(
             "예: kr-benefits list --within-days 14 / "
             "kr-benefits list -q 청년 --category 문화 / "
+            "kr-benefits list data.json --format csv -o deadlines.csv / "
             "kr-benefits list --format json -o deadlines.json / "
             "kr-benefits export-ics -o deadlines.ics --within-days 30 --remind-days 3 / "
             "kr-benefits check --json"
@@ -144,12 +147,19 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True, metavar="명령")
 
     list_parser = subparsers.add_parser(
-        "list", help="마감이 가까운 혜택을 Markdown 표나 JSON으로 보여 줍니다"
+        "list", help="마감이 가까운 혜택을 Markdown 표·JSON·CSV로 보여 줍니다"
+    )
+    list_parser.add_argument(
+        "input_file",
+        nargs="?",
+        metavar="JSON",
+        default=None,
+        help=f"데이터 파일 경로 (--input과 같음, 기본: {BUNDLED_LABEL})",
     )
     list_parser.add_argument(
         "--input",
         metavar="JSON",
-        help=f"데이터 파일 경로 (기본: 내장 예시 데이터 {DEFAULT_DATA_FILE})",
+        help=f"데이터 파일 경로 (기본: {BUNDLED_LABEL})",
     )
     _add_filter_args(list_parser)
     list_parser.add_argument(
@@ -157,7 +167,7 @@ def build_parser() -> argparse.ArgumentParser:
         type=_output_format,
         default="markdown",
         metavar="형식",
-        help="출력 형식: markdown 또는 json (기본: markdown)",
+        help="출력 형식: markdown, json, csv 중 하나 (기본: markdown)",
     )
     list_parser.add_argument(
         "-o",
@@ -229,6 +239,11 @@ def build_parser() -> argparse.ArgumentParser:
         dest="as_json",
         help="사람이 읽는 요약 대신 기계가 읽을 JSON으로 내보냅니다",
     )
+    check_parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="경고가 하나라도 있으면 종료 코드 1로 끝납니다 (오류와 같은 실패)",
+    )
 
     return parser
 
@@ -249,7 +264,7 @@ def _emit(text: str, output: str | None) -> int:
 
 
 def _cmd_list(args: argparse.Namespace) -> int:
-    benefits = _load(args.input)
+    benefits = _load(args.input or args.input_file)
     today = args.today or date.today()
     _warn_unknown_categories(benefits, args.category)
     selected = filter_benefits(
@@ -260,9 +275,15 @@ def _cmd_list(args: argparse.Namespace) -> int:
         today=today,
         include_expired=args.include_expired,
     )
-    if args.format == "json":
+    if args.format == "csv":
+        text = render_csv(selected, today=today)
+    elif args.format == "json":
         text = render_json(
-            selected, today=today, within_days=args.within_days, search=args.search
+            selected,
+            today=today,
+            within_days=args.within_days,
+            search=args.search,
+            include_expired=args.include_expired,
         )
     else:
         text = render_markdown(
@@ -354,8 +375,10 @@ def _cmd_check(args: argparse.Namespace) -> int:
     benefits = _load(args.input)
     today = args.today or date.today()
     ongoing, expired, upcoming, soon = _check_selection(benefits, today)
+    warnings = lint_benefits(benefits)
     categories = sorted({benefit.category for benefit in benefits})
     source = args.input or BUNDLED_LABEL
+    exit_code = 1 if args.strict and warnings else 0
 
     if args.as_json:
         payload = {
@@ -369,9 +392,11 @@ def _cmd_check(args: argparse.Namespace) -> int:
             "categories": categories,
             "expired": [_check_entry(benefit, today) for benefit in expired],
             "soon_items": [_check_entry(benefit, today) for benefit in soon],
+            "warning_count": len(warnings),
+            "warnings": warnings,
         }
         print(json.dumps(payload, ensure_ascii=False, indent=2))
-        return 0
+        return exit_code
 
     print(f"OK  {source}")
     print(
@@ -392,12 +417,23 @@ def _cmd_check(args: argparse.Namespace) -> int:
             f"  - {format_d_day(days_left(benefit, today))} {benefit.title}"
             f" ({_deadline_label(benefit, today)})"
         )
-    return 0
+    if warnings:
+        print(f"  경고 {len(warnings)}건")
+        for item in warnings:
+            print(f"    - [{item['code']}] {item['message']}")
+    return exit_code
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if (
+        args.command == "list"
+        and args.input
+        and args.input_file
+        and args.input != args.input_file
+    ):
+        parser.error("데이터 파일을 위치 인자와 --input에 서로 다르게 지정했습니다")
     try:
         if args.command == "list":
             return _cmd_list(args)

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import csv
+import io
 import json
 from pathlib import Path
 
@@ -97,6 +99,81 @@ def test_list_rejects_unknown_format(capsys):
 def test_list_format_accepts_md_alias(capsys):
     assert main(["list", "--format", "md", "--today", TODAY]) == 0
     assert capsys.readouterr().out.startswith("# 한국 지원금·혜택 마감 요약")
+
+
+# --------------------------------------------------------------------- CSV out (0.4.0)
+def test_list_csv_on_stdout(capsys):
+    assert main(["list", "--format", "csv", "--today", TODAY, "--within-days", "14"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("\ufeffD-Day,마감일,분야,혜택,대상,주관,공식 안내,id\r\n")
+    rows = list(csv.reader(io.StringIO(out[1:])))
+    assert len(rows) == 2
+    assert rows[1] == [
+        "D-4",
+        "2026-12-10",
+        "문화",
+        "청년문화예술패스 추가발급 신청",
+        "2006~2007년생(19~20세) 중 미발급자, 선착순·지역별 예산 소진 시 마감",
+        "한국문화예술위원회",
+        "https://youthculturepass.or.kr",
+        "youth-culture-pass-signup",
+    ]
+
+
+def test_list_csv_output_file_is_excel_friendly(tmp_path, capsys):
+    target = tmp_path / "out" / "deadlines.csv"
+    assert main(["list", "--format", "csv", "-o", str(target), "--today", TODAY]) == 0
+    assert target.read_bytes().startswith(b"\xef\xbb\xbf")
+    rows = list(csv.reader(io.StringIO(target.read_text(encoding="utf-8-sig"))))
+    assert len(rows) == 11
+    assert rows[0][0] == "D-Day"
+    assert rows[1][7] == "youth-culture-pass-signup"
+    assert "저장했습니다" in capsys.readouterr().out
+
+
+def test_list_csv_applies_filters_and_sorting(tmp_path, capsys):
+    target = tmp_path / "culture.csv"
+    assert (
+        main(
+            [
+                "list",
+                "--format",
+                "csv",
+                "--category",
+                "문화",
+                "--include-expired",
+                "--today",
+                "2027-01-05",
+                "-o",
+                str(target),
+            ]
+        )
+        == 0
+    )
+    rows = list(csv.reader(io.StringIO(target.read_text(encoding="utf-8-sig"))))
+    assert [row[3] for row in rows[1:]] == [
+        "청년문화예술패스 추가발급 신청",
+        "청년문화예술패스 포인트 결제",
+        "문화누리카드 지원금 사용",
+    ]
+    assert rows[1][0] == "D+26"
+    assert rows[2][0] == "D+5"
+    assert rows[3][0] == "D-360"
+
+
+def test_list_json_records_expired_inclusion(capsys):
+    assert main(["list", "--format", "json", "--today", "2027-01-05"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["include_expired"] is False
+    assert all(item["days_left"] is None or item["days_left"] >= 0 for item in payload["benefits"])
+
+    assert (
+        main(["list", "--format", "json", "--include-expired", "--today", "2027-01-05"])
+        == 0
+    )
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["include_expired"] is True
+    assert payload["benefits"][0]["days_left"] == -26
 
 
 # ------------------------------------------------------------------ filtered ICS

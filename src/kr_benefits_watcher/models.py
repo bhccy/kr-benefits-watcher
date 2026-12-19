@@ -17,6 +17,12 @@ The JSON shape a dataset is expected to follow::
 
 ``deadline`` may be ``null`` for a benefit that is open all year and is
 therefore treated as "상시" (ongoing, no fixed D-Day).
+
+Any other key is rejected as an unknown field (with a "did you mean …?" hint
+for a typo such as ``deadLine``) so a misspelled field cannot silently turn a
+dated benefit into an ongoing one. The computed keys that
+``kr-benefits list --format json`` adds (``effective_deadline``, ``days_left``,
+``d_day``) are accepted and ignored so an export can be fed back in.
 """
 
 from __future__ import annotations
@@ -25,6 +31,7 @@ import json
 import re
 from dataclasses import dataclass
 from datetime import date, datetime
+from difflib import get_close_matches
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
@@ -32,6 +39,22 @@ from typing import Any, Iterable, Mapping
 class BenefitDataError(ValueError):
     """Raised when a benefit dataset cannot be read, parsed or validated."""
 
+
+#: Every key one benefit object may carry (kept in sync with ``Benefit``).
+BENEFIT_FIELDS: tuple[str, ...] = (
+    "id",
+    "title",
+    "category",
+    "deadline",
+    "repeat_yearly",
+    "eligibility",
+    "official_url",
+    "source_org",
+)
+
+# Fields that ``kr-benefits list --format json`` adds and that are recomputed
+# when the export is fed back in with ``--input``.
+DERIVED_FIELDS: tuple[str, ...] = ("effective_deadline", "days_left", "d_day")
 
 _ISO_DATE_RE = re.compile(r"\A\d{4}-\d{2}-\d{2}\Z")
 
@@ -98,6 +121,13 @@ class Benefit:
         where = f"entry #{index}" if index is not None else "entry"
         if not isinstance(data, Mapping):
             raise BenefitDataError(f"{where} must be a JSON object")
+        unknown = [
+            key
+            for key in data
+            if key not in BENEFIT_FIELDS and key not in DERIVED_FIELDS
+        ]
+        if unknown:
+            raise BenefitDataError(f"{where}: {_unknown_field_message(unknown)}")
         try:
             return cls(
                 id=data.get("id", ""),
@@ -136,10 +166,31 @@ def _as_text(value: Any) -> str:
     return value.strip()
 
 
+def _unknown_field_message(unknown: list[str]) -> str:
+    """Name the unknown keys and point a typo (``deadLine``) at the real field."""
+    choices = BENEFIT_FIELDS + DERIVED_FIELDS
+    parts: list[str] = []
+    for key in unknown:
+        close = get_close_matches(str(key), choices, n=1, cutoff=0.6)
+        if close:
+            parts.append(f"{key!r} (did you mean {close[0]!r}?)")
+        else:
+            parts.append(repr(key))
+    label = "unknown field" if len(unknown) == 1 else "unknown fields"
+    return (
+        f"{label}: "
+        + ", ".join(parts)
+        + " (allowed: "
+        + ", ".join(BENEFIT_FIELDS)
+        + ")"
+    )
+
+
 def _as_bool(value: Any, *, field: str) -> bool:
     if isinstance(value, bool):
         return value
-    if value in (0, 1):
+    # Only a real integer 0/1; a float like 1.0 would slip through ``in (0, 1)``.
+    if isinstance(value, int) and value in (0, 1):
         return bool(value)
     raise BenefitDataError(f"{field} must be true or false, got {value!r}")
 

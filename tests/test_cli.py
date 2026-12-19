@@ -416,3 +416,154 @@ def test_export_ics_search_filter(tmp_path, capsys):
     assert content.count("BEGIN:VEVENT") == 2
     assert "에너지바우처" in content
     assert "문화누리카드" not in content
+
+
+# ----------------------------------------------------------- new in 0.4.0
+def test_list_accepts_a_positional_file_like_export_ics(tmp_path, capsys):
+    path = write_json(
+        tmp_path,
+        [
+            {
+                "id": "only",
+                "title": "테스트 혜택",
+                "category": "기타",
+                "deadline": "2026-12-31",
+            }
+        ],
+    )
+    assert main(["list", str(path), "--today", TODAY]) == 0
+    out = capsys.readouterr().out
+    assert "테스트 혜택" in out
+    assert "문화누리카드" not in out
+
+
+def test_list_rejects_two_different_input_files(tmp_path, capsys):
+    first = write_json(tmp_path, [])
+    second = tmp_path / "other.json"
+    second.write_text("[]", encoding="utf-8")
+    with pytest.raises(SystemExit) as excinfo:
+        main(["list", str(first), "--input", str(second)])
+    assert excinfo.value.code == 2
+    assert "--input" in capsys.readouterr().err
+
+
+def test_list_accepts_the_same_file_in_both_places(tmp_path, capsys):
+    path = write_json(
+        tmp_path, [{"id": "only", "title": "테스트 혜택", "category": "기타"}]
+    )
+    assert main(["list", str(path), "--input", str(path), "--today", TODAY]) == 0
+    assert "테스트 혜택" in capsys.readouterr().out
+
+
+def test_list_rejects_a_typo_in_a_field_name(tmp_path, capsys):
+    # "deadLine"을 모른 채 넘기면 마감이 사라져 상시 혜택으로 조용히 바뀝니다.
+    path = write_json(
+        tmp_path,
+        [{"id": "a", "title": "혜택", "category": "문화", "deadLine": "2026-12-31"}],
+    )
+    assert main(["list", str(path), "--today", TODAY]) == 1
+    err = capsys.readouterr().err
+    assert "unknown field" in err
+    assert "did you mean 'deadline'" in err
+
+
+def test_check_warns_about_suspicious_entries_without_failing(tmp_path, capsys):
+    path = write_json(
+        tmp_path,
+        [
+            {
+                "id": "gone",
+                "title": "링크 없는 혜택",
+                "category": "복지",
+                "deadline": "2026-12-20",
+            },
+            {
+                "id": "loop",
+                "title": "반복만 하는 혜택",
+                "category": "복지",
+                "repeat_yearly": True,
+            },
+            {
+                "id": "dup1",
+                "title": "같은 이름",
+                "category": "복지",
+                "official_url": "https://a.kr",
+            },
+            {
+                "id": "dup2",
+                "title": "같은 이름",
+                "category": "복지",
+                "official_url": "https://b.kr",
+            },
+        ],
+    )
+    assert main(["check", str(path), "--today", TODAY]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("OK")
+    assert "경고 4건" in out
+    assert "    - [missing-official-url] gone: " in out
+    assert "    - [repeat-yearly-without-deadline] loop: " in out
+    assert "    - [duplicate-title] 제목이 같은 항목이 2건 있습니다: 같은 이름 (dup1, dup2)" in out
+
+
+def test_check_lists_warnings_without_disturbing_the_soon_list(tmp_path, capsys):
+    # 경고 줄은 soon 목록 필터("  - ")에 섞이지 않아야 합니다.
+    path = write_json(
+        tmp_path,
+        [{"id": "only", "title": "혜택", "category": "복지", "deadline": "2026-12-08"}],
+    )
+    assert main(["check", str(path), "--today", TODAY]) == 0
+    lines = [line for line in capsys.readouterr().out.splitlines() if line.startswith("  - ")]
+    assert lines == ["  - D-2 혜택 (2026-12-08)"]
+
+
+def test_check_json_lists_warnings(tmp_path, capsys):
+    path = write_json(
+        tmp_path,
+        [{"id": "gone", "title": "혜택", "category": "복지", "deadline": "2026-12-20"}],
+    )
+    assert main(["check", str(path), "--json", "--today", TODAY]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ok"] is True
+    assert payload["warning_count"] == 1
+    assert payload["warnings"] == [
+        {
+            "code": "missing-official-url",
+            "id": "gone",
+            "message": "gone: 공식 안내 주소(official_url)가 비어 있습니다",
+        }
+    ]
+
+
+def test_check_strict_fails_on_warnings(tmp_path, capsys):
+    path = write_json(
+        tmp_path,
+        [{"id": "gone", "title": "혜택", "category": "복지", "deadline": "2026-12-20"}],
+    )
+    assert main(["check", str(path), "--strict", "--today", TODAY]) == 1
+    assert "경고 1건" in capsys.readouterr().out
+
+    assert main(["check", str(path), "--strict", "--json", "--today", TODAY]) == 1
+    assert json.loads(capsys.readouterr().out)["warning_count"] == 1
+
+
+def test_check_without_strict_ignores_warnings_for_the_exit_code(tmp_path):
+    path = write_json(
+        tmp_path,
+        [{"id": "gone", "title": "혜택", "category": "복지", "deadline": "2026-12-20"}],
+    )
+    assert main(["check", str(path), "--today", TODAY]) == 0
+
+
+def test_check_strict_passes_the_bundled_dataset(capsys):
+    assert main(["check", "--strict", "--today", TODAY]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("OK")
+    assert "경고" not in out
+
+
+def test_check_json_has_no_warnings_for_the_bundled_dataset(capsys):
+    assert main(["check", "--json", "--today", TODAY]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["warning_count"] == 0
+    assert payload["warnings"] == []

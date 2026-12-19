@@ -7,6 +7,8 @@ from pathlib import Path
 import pytest
 
 from kr_benefits_watcher.models import (
+    BENEFIT_FIELDS,
+    DERIVED_FIELDS,
     Benefit,
     BenefitDataError,
     dump_benefits,
@@ -173,3 +175,46 @@ def test_benefit_to_dict_keeps_the_dataset_fields():
         "official_url": "",
         "source_org": "",
     }
+
+
+# ---------------------------------------------------- strict fields (new in 0.4.0)
+def test_benefit_fields_match_the_dataclass():
+    from dataclasses import fields as dataclass_fields
+
+    assert BENEFIT_FIELDS == tuple(field.name for field in dataclass_fields(Benefit))
+    assert set(BENEFIT_FIELDS).isdisjoint(DERIVED_FIELDS)
+
+
+def test_unknown_field_is_rejected_with_a_typo_suggestion():
+    # "deadLine" would otherwise be ignored and silently turn the item into 상시.
+    with pytest.raises(BenefitDataError, match="did you mean 'deadline'"):
+        parse_benefits([dict(ENTRY, deadLine="2026-12-31")])
+
+
+def test_unknown_field_reports_which_entry_and_allowed_fields():
+    with pytest.raises(BenefitDataError) as excinfo:
+        parse_benefits([ENTRY, dict(ENTRY, id="second", notes="메모")])
+    message = str(excinfo.value)
+    assert message.startswith("entry #2")
+    assert "unknown field: 'notes'" in message
+    assert "allowed: id, title, category" in message
+
+
+def test_several_unknown_fields_are_listed():
+    with pytest.raises(BenefitDataError, match="unknown fields") as excinfo:
+        parse_benefits([dict(ENTRY, repeatYearly=True, link="https://x.kr")])
+    message = str(excinfo.value)
+    assert "'repeatYearly' (did you mean 'repeat_yearly'?)" in message
+    assert "'link'" in message
+
+
+def test_computed_fields_from_a_json_export_are_accepted():
+    exported = dict(ENTRY, effective_deadline="2026-12-31", days_left=25, d_day="D-25")
+    [benefit] = parse_benefits([exported])
+    assert benefit.deadline == date(2026, 12, 31)
+
+
+def test_repeat_yearly_rejects_a_float():
+    # ``1.0 in (0, 1)`` is true; only a JSON boolean or integer 0/1 is accepted.
+    with pytest.raises(BenefitDataError, match="repeat_yearly"):
+        parse_benefits([dict(ENTRY, repeat_yearly=1.0)])

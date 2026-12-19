@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 from datetime import date
 from typing import Iterable, Sequence
@@ -10,6 +12,16 @@ from .models import Benefit
 
 DEFAULT_TITLE = "한국 지원금·혜택 마감 요약"
 SOON_DAYS = 30  # "30일 이내 마감"으로 세는 기준
+CSV_COLUMNS: tuple[str, ...] = (
+    "D-Day",
+    "마감일",
+    "분야",
+    "혜택",
+    "대상",
+    "주관",
+    "공식 안내",
+    "id",
+)
 
 
 def _add_years(value: date, years: int) -> date:
@@ -255,6 +267,7 @@ def render_json(
     within_days: int | None = None,
     title: str = DEFAULT_TITLE,
     search: str | None = None,
+    include_expired: bool = False,
 ) -> str:
     """Render the same selection as ``render_markdown`` as JSON for scripts.
 
@@ -280,7 +293,91 @@ def render_json(
         "generated_at": current.isoformat(),
         "within_days": within_days,
         "search": search.strip() if search and search.strip() else None,
+        "include_expired": include_expired,
         "count": len(entries),
         "benefits": entries,
     }
     return json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+
+
+def render_csv(benefits: Sequence[Benefit], *, today: date | None = None) -> str:
+    """Render the selection as an Excel-friendly CSV table.
+
+    The text starts with a UTF-8 BOM so double-clicking the saved file in
+    Excel shows Korean instead of mojibake, uses CRLF line endings (RFC 4180),
+    and quotes fields that contain commas, quotes or newlines. Ongoing items
+    have empty deadline/D-Day cells so spreadsheet formulas can ignore them.
+    """
+    current = date.today() if today is None else today
+    ordered = sorted(benefits, key=lambda benefit: _sort_key(benefit, current))
+
+    buffer = io.StringIO(newline="")
+    writer = csv.writer(buffer, lineterminator="\r\n")
+    writer.writerow(CSV_COLUMNS)
+    for benefit in ordered:
+        left = days_left(benefit, current)
+        deadline = effective_deadline(benefit, current)
+        writer.writerow(
+            [
+                format_d_day(left),
+                deadline.isoformat() if deadline is not None else "",
+                benefit.category,
+                benefit.title,
+                benefit.eligibility,
+                benefit.source_org,
+                benefit.official_url,
+                benefit.id,
+            ]
+        )
+    return "\ufeff" + buffer.getvalue()
+
+
+def lint_benefits(benefits: Iterable[Benefit]) -> list[dict[str, str]]:
+    """Find suspicious entries that a valid dataset can still carry.
+
+    Each finding is ``{"code": ..., "id": ..., "message": ...}``. These do not
+    stop the tool from working, so ``check`` reports them as warnings:
+
+    * ``missing-official-url`` — the list has no link to the official notice.
+    * ``repeat-yearly-without-deadline`` — ``repeat_yearly`` is true but the
+      benefit has no deadline for it to repeat.
+    * ``duplicate-title`` — the same title appears more than once.
+    """
+    entries = list(benefits)
+    warnings: list[dict[str, str]] = []
+    for benefit in entries:
+        if not benefit.official_url:
+            warnings.append(
+                {
+                    "code": "missing-official-url",
+                    "id": benefit.id,
+                    "message": f"{benefit.id}: 공식 안내 주소(official_url)가 비어 있습니다",
+                }
+            )
+        if benefit.repeat_yearly and benefit.deadline is None:
+            warnings.append(
+                {
+                    "code": "repeat-yearly-without-deadline",
+                    "id": benefit.id,
+                    "message": (
+                        f"{benefit.id}: repeat_yearly가 true인데 deadline이 없어 반복이 쓰이지 않습니다"
+                    ),
+                }
+            )
+
+    by_title: dict[str, list[Benefit]] = {}
+    for benefit in entries:
+        key = " ".join(benefit.title.split()).casefold()
+        by_title.setdefault(key, []).append(benefit)
+    for group in by_title.values():
+        if len(group) < 2:
+            continue
+        ids = ", ".join(benefit.id for benefit in group)
+        warnings.append(
+            {
+                "code": "duplicate-title",
+                "id": ids,
+                "message": f"제목이 같은 항목이 {len(group)}건 있습니다: {group[0].title} ({ids})",
+            }
+        )
+    return warnings

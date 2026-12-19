@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import csv
+import io
 import json
 from datetime import date
 
@@ -339,3 +341,108 @@ def test_render_json_records_the_search_word():
 def test_render_json_has_null_search_without_a_query():
     payload = json.loads(tracker.render_json(search_fixture()[:1], today=TODAY))
     assert payload["search"] is None
+
+
+def test_render_json_records_expired_inclusion():
+    without = json.loads(tracker.render_json(search_fixture(), today=TODAY))
+    assert without["include_expired"] is False
+    with_flag = json.loads(
+        tracker.render_json(search_fixture(), today=TODAY, include_expired=True)
+    )
+    assert with_flag["include_expired"] is True
+
+
+# --------------------------------------------------------------------- CSV (0.4.0)
+def read_csv(text: str) -> list[list[str]]:
+    assert text.startswith("\ufeff")
+    return list(csv.reader(io.StringIO(text[1:])))
+
+
+def test_render_csv_has_header_and_rows_in_d_day_order():
+    items = [
+        make(id="always", title="K-패스", category="교통"),
+        make(
+            id="pass",
+            title="청년문화예술패스",
+            category="문화",
+            deadline=date(2026, 12, 10),
+            eligibility="19~20세",
+            official_url="https://youthculturepass.or.kr",
+            source_org="한국문화예술위원회",
+        ),
+    ]
+    text = tracker.render_csv(items, today=TODAY)
+    assert text.startswith("\ufeff")
+    assert text.endswith("\r\n")
+    rows = read_csv(text)
+    assert rows[0] == list(tracker.CSV_COLUMNS)
+    assert rows[1] == [
+        "D-4",
+        "2026-12-10",
+        "문화",
+        "청년문화예술패스",
+        "19~20세",
+        "한국문화예술위원회",
+        "https://youthculturepass.or.kr",
+        "pass",
+    ]
+    assert rows[2] == ["상시", "", "교통", "K-패스", "", "", "", "always"]
+
+
+def test_render_csv_rolls_yearly_deadline_forward():
+    items = [make(id="nuri", deadline=date(2025, 12, 31), repeat_yearly=True)]
+    rows = read_csv(tracker.render_csv(items, today=TODAY))
+    assert rows[1][0] == "D-25"
+    assert rows[1][1] == "2026-12-31"
+
+
+def test_render_csv_quotes_commas_quotes_and_newlines():
+    items = [make(title='가,"나"\n다', eligibility="첫 줄, 둘째 줄")]
+    rows = read_csv(tracker.render_csv(items, today=TODAY))
+    assert rows[1][3] == '가,"나"\n다'
+    assert rows[1][4] == "첫 줄, 둘째 줄"
+
+
+def test_render_csv_with_no_items_is_just_the_header():
+    text = tracker.render_csv([], today=TODAY)
+    assert text == "\ufeff" + ",".join(tracker.CSV_COLUMNS) + "\r\n"
+
+
+# ---------------------------------------------------------------- lint_benefits
+
+def test_lint_benefits_is_quiet_for_a_complete_dataset():
+    items = [
+        make(
+            id="a",
+            official_url="https://a.kr",
+            deadline=date(2026, 12, 31),
+            repeat_yearly=True,
+        )
+    ]
+    assert tracker.lint_benefits(items) == []
+
+
+def test_lint_benefits_warns_missing_official_url():
+    [warning] = tracker.lint_benefits([make(id="a")])
+    assert warning["code"] == "missing-official-url"
+    assert warning["id"] == "a"
+    assert "official_url" in warning["message"]
+
+
+def test_lint_benefits_warns_repeat_yearly_without_deadline():
+    [warning] = tracker.lint_benefits(
+        [make(id="a", official_url="https://a.kr", repeat_yearly=True)]
+    )
+    assert warning["code"] == "repeat-yearly-without-deadline"
+    assert "repeat_yearly" in warning["message"]
+
+
+def test_lint_benefits_warns_duplicate_titles_ignoring_case_and_spaces():
+    items = [
+        make(id="a", title="문화 누리카드", official_url="https://a.kr"),
+        make(id="b", title=" 문화  누리카드 ", official_url="https://b.kr"),
+    ]
+    [warning] = tracker.lint_benefits(items)
+    assert warning["code"] == "duplicate-title"
+    assert warning["id"] == "a, b"
+    assert "2건" in warning["message"]
